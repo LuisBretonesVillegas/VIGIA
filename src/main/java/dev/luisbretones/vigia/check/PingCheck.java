@@ -2,6 +2,7 @@ package dev.luisbretones.vigia.check;
 
 import java.io.IOException;
 import java.time.Duration;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -31,6 +32,8 @@ public final class PingCheck implements Check {
 		long waitSeconds = Math.max(1, timeout.toSeconds());
 		ProcessBuilder builder = new ProcessBuilder("ping", "-c", "1", "-W", String.valueOf(waitSeconds), target);
 		builder.redirectErrorStream(true);
+		// el entorno de Vigía lleva el token y las contraseñas de la base
+		builder.environment().keySet().retainAll(Set.of("PATH"));
 		long start = System.nanoTime();
 		try {
 			Process process = builder.start();
