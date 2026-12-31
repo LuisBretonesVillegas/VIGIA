@@ -55,6 +55,9 @@ Token por trabajo en `Authorization`. Solo red interna, con TLS.
 Hasta la 2.5, por Telegram como en la v1. En la 2.5, la alerta se guarda en la misma transacción
 que el cambio de estado y se envía a Alertmanager con reintentos (patrón outbox).
 
+Con el heartbeat, revisar `-XX:+ExitOnOutOfMemoryError`: es una opción de la JVM, no exige más código.
+Hasta entonces, si falta memoria, Vigía sigue vigilando.
+
 ## Después: v3, la app
 
 Panel, avisos propios y tickets leídos por un modelo local. **No forma parte de la v2.** No se
