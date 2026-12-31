@@ -12,6 +12,7 @@ import java.util.regex.Pattern;
 final class AlertText {
 
 	private static final int MAX_LENGTH = 4000;
+	private static final int MAX_LENGTH_IN_LOG = 500;
 	// caben la primera línea, la de omitidos y la última
 	private static final int MAX_LINE_WHEN_FULL = 1950;
 	private static final String OMITTED_PREFIX = "… avisos omitidos: ";
@@ -23,6 +24,13 @@ final class AlertText {
 
 	static String singleLine(String text) {
 		return LINE_BREAK_OR_CONTROL.matcher(text).replaceAll(" ");
+	}
+
+	/**
+	 * El mensaje de un check puede traer texto elegido por el servicio vigilado.
+	 */
+	static String forLog(String text) {
+		return cut(singleLine(String.valueOf(text)), MAX_LENGTH_IN_LOG);
 	}
 
 	/**

@@ -71,7 +71,7 @@ final class MonitorTask implements Runnable {
 
 		AlertEvent event = machine.onResult(result.success());
 		log.info("check '{}' -> {} ({} ms, {})", definition.name(), result.success() ? "OK" : "FALLO",
-				result.latencyMillis(), result.message());
+				result.latencyMillis(), AlertText.forLog(result.message()));
 
 		if (event == AlertEvent.NONE) {
 			if (unsaved) {
