@@ -7,6 +7,8 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 
+import dev.luisbretones.vigia.http.BoundedHttp;
+
 /**
  * Éxito si el servicio responde 2xx o 3xx dentro del timeout. No sigue
  * redirecciones: un 3xx ya demuestra que el servicio está vivo.
@@ -34,10 +36,11 @@ public final class HttpCheck implements Check {
 
 	@Override
 	public CheckResult run() {
-		HttpRequest request = HttpRequest.newBuilder(target).timeout(timeout).GET().build();
+		HttpRequest request = HttpRequest.newBuilder(target).GET().build();
 		long start = System.nanoTime();
 		try {
-			HttpResponse<Void> response = client.send(request, HttpResponse.BodyHandlers.discarding());
+			HttpResponse<Void> response = BoundedHttp.send(client, request, HttpResponse.BodyHandlers.discarding(),
+					timeout);
 			long latency = elapsedMillis(start);
 			int status = response.statusCode();
 			if (status >= 200 && status < 400) {

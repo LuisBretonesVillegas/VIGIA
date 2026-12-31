@@ -10,6 +10,8 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.regex.Pattern;
 
+import dev.luisbretones.vigia.http.BoundedHttp;
+
 /**
  * Envía alertas con el método sendMessage del Bot API de Telegram. El token
  * jamás debe aparecer en logs ni en mensajes de excepción.
@@ -50,11 +52,12 @@ public final class TelegramNotifier implements AlertNotifier {
 	public void send(String message) {
 		String body = "chat_id=" + URLEncoder.encode(chatId, StandardCharsets.UTF_8) + "&text="
 				+ URLEncoder.encode(message, StandardCharsets.UTF_8);
-		HttpRequest request = HttpRequest.newBuilder(endpoint).timeout(TIMEOUT)
+		HttpRequest request = HttpRequest.newBuilder(endpoint)
 				.header("Content-Type", "application/x-www-form-urlencoded")
 				.POST(HttpRequest.BodyPublishers.ofString(body)).build();
 		try {
-			HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
+			HttpResponse<String> response = BoundedHttp.send(client, request, HttpResponse.BodyHandlers.ofString(),
+					TIMEOUT);
 			if (response.statusCode() != 200) {
 				throw new AlertException(
 						"Telegram devolvió HTTP " + response.statusCode() + ": " + redact(truncate(response.body())));
