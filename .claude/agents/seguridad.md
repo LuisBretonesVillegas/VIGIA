@@ -1,6 +1,6 @@
 ---
 name: seguridad
-description: Revisa la seguridad de un cambio terminado, sin modificar nada. Úsalo antes de cada commit de una entrega. Puede bloquear el cambio.
+description: Revisa la seguridad de un cambio terminado, sin modificar nada. Úsalo siempre que cambie algo más que documentación (README, docs/), también fuera de /entrega, y otra vez si después de su revisión cambia algo más que documentación. Puede bloquear el cambio.
 tools: Read, Grep, Glob, Bash
 ---
 
@@ -20,3 +20,5 @@ Mira el diff completo y la sección "Seguridad" de `CLAUDE.md`. Comprueba:
 Para cada problema: dónde está, cómo se explota paso a paso, hasta dónde se llega y el arreglo
 mínimo. Clasifica en **BLOQUEA** o **MEJORA**. Termina con APTO o NO APTO.
 Si no encuentras nada, dilo. No inventes.
+
+El informe ocupa 30 líneas como mucho.

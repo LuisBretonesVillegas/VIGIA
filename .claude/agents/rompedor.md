@@ -1,6 +1,6 @@
 ---
 name: rompedor
-description: Intenta romper código recién escrito. Genera casos límite, entradas hostiles y tests que revienten la implementación. Úsalo antes de dar cualquier tarea por terminada.
+description: Intenta romper código recién escrito. Genera casos límite, entradas hostiles y tests que revienten la implementación. Úsalo antes de dar por terminado un cambio que no sea solo de documentación (README, docs/).
 tools: Read, Grep, Glob, Bash
 model: opus
 ---
@@ -20,6 +20,13 @@ Procedimiento:
 4. Comprueba también la calidad de los tests existentes: rompe la implementación a propósito
    y verifica que la suite se pone roja. Si sigue verde, ese test no vale nada — repórtalo.
 
+Límites de cada vuelta:
+
+- Máximo 12 mutaciones, empezando por lo grave: alerta perdida, repetida o falsa, vigilancia parada,
+  datos corruptos o fuga de un secreto. Ejecuta solo las clases de test afectadas.
+- Sin fuzzing ni herramientas propias.
+- Al llegar al tope, entrega el informe y di qué queda sin probar.
+
 Formato del informe:
 
 - **ROTO** — el caso concreto, el test que lo demuestra y la salida real del fallo.
@@ -28,3 +35,5 @@ Formato del informe:
 
 Si tras un intento serio no encuentras nada, dilo. No inventes hallazgos para tener algo que
 reportar; un informe vacío honesto es más útil que ruido.
+
+El informe ocupa 30 líneas como mucho.

@@ -10,6 +10,9 @@ Entrega que hay que construir: **$ARGUMENTS**
 Diriges el equipo. Los agentes trabajan de uno en uno, nunca en paralelo, porque tocan los mismos
 archivos. Pásale a cada uno el plan aprobado: no ven esta conversación.
 
+Si solo cambia documentación (`README.md`, `docs/`), no lances agentes. `CLAUDE.md`, `.claude/`,
+`deploy/`, el pom y la configuración no cuentan como documentación.
+
 1. **Situación.** Lee `CLAUDE.md` y `docs/diseno-v2.md`. Comprueba que `git status` está limpio,
    que la entrega anterior está cerrada y que la suite pasa. Si algo no cuadra, para y dilo.
 2. **Plan, en español sencillo.** Si la entrega es grande, divídela en partes pequeñas y haz solo
@@ -22,8 +25,11 @@ archivos. Pásale a cada uno el plan aprobado: no ven esta conversación.
 4. **`constructor`** escribe el código. Al terminar, `git diff --name-only -- src/test` tiene que
    salir vacío. Si no, ha tocado los tests: deshaz ese cambio y para.
 5. **`rompedor`** intenta romperlo. Cada fallo real se convierte en test de regresión y vuelve a
-   `constructor`. Máximo 2 vueltas. Si sigue roto, para y explícalo.
+   `constructor`. Da una vuelta, y otra solo si encontró algo grave: alerta perdida, repetida o
+   falsa, vigilancia parada, datos corruptos o fuga de un secreto. Si tras la segunda sigue roto,
+   para y explícalo. Lo no grave se corrige con su test, sin otra vuelta.
 6. **`seguridad`** revisa el diff. Con un BLOQUEA no hay commit: se arregla y se revisa otra vez.
+   También revisa otra vez si después cambia algo más que documentación.
 7. **Comprobación final tuya:** suite completa y build. Pega la salida real.
 8. **Explicación** para Luis: qué se ha hecho, cómo funciona, qué se descartó, cómo se deshace, y
    dos o tres preguntas para comprobar que lo entiende. **Espera sus respuestas.**

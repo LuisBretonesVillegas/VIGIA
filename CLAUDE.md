@@ -55,6 +55,16 @@ y avisos propios), que será la v3.
 Diseño completo en `docs/diseno-v2.md`. Cada entrega se construye con `/entrega 2.x`, que dirige a
 `probador`, `constructor`, `rompedor` y `seguridad`.
 
+**Cuándo se lanzan los agentes**, dentro y fuera de `/entrega`:
+
+- Si solo cambia documentación (`README.md`, `docs/`), no se lanzan agentes. `CLAUDE.md`,
+  `.claude/`, `deploy/`, el pom y la configuración no cuentan como documentación.
+- `rompedor` da una vuelta. Da otra solo si encontró algo grave: alerta perdida, repetida o falsa,
+  vigilancia parada, datos corruptos o fuga de un secreto. Si tras la segunda sigue roto, para y
+  explícalo. Lo no grave se corrige con su test, sin otra vuelta.
+- `seguridad` revisa siempre que cambie algo más que documentación, y otra vez si después de su
+  revisión cambia algo más que documentación.
+
 ## Regla de la explicación
 
 Sustituye a la regla de la pizarra de la v1. En la v2 los agentes sí escriben el motor, el
