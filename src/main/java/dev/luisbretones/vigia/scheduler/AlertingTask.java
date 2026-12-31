@@ -1,0 +1,163 @@
+package dev.luisbretones.vigia.scheduler;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import dev.luisbretones.vigia.alert.AlertException;
+import dev.luisbretones.vigia.alert.AlertNotifier;
+import dev.luisbretones.vigia.persistence.DatabaseErrors;
+
+/**
+ * Lo común a toda tarea que avisa: guardar antes de enviar, reintentar lo
+ * pendiente y no dejar escapar nada, ni siquiera un Error. Si lo hiciera, el
+ * ScheduledExecutorService cancelaría la tarea para siempre y sin avisar.
+ */
+abstract class AlertingTask implements Runnable {
+
+	private static final String LOG_FAILED = "Vigía no pudo escribir una línea en el log";
+
+	private final Logger log = LoggerFactory.getLogger(getClass());
+	private final String name;
+	private final AlertNotifier notifier;
+	private String pendingAlert;
+	private boolean unsaved;
+	private boolean firstRun = true;
+	// un intento fallido por pasada como mucho: con Telegram colgado tarda 10 s
+	private boolean sendFailed;
+	// red final, solo en memoria: si hay un incidente abierto y el tipo del fallo
+	// que falta por avisar (null si no falta ninguno)
+	private boolean incidentOpen;
+	private Class<?> unsentFailure;
+
+	AlertingTask(String name, AlertNotifier notifier, String pendingAlert) {
+		this.name = name;
+		this.notifier = notifier;
+		this.pendingAlert = pendingAlert;
+	}
+
+	/** Mira lo vigilado y, si procede, acaba en {@link #saveAndSend()}. */
+	abstract void examine();
+
+	/** Guarda el estado actual junto con la alerta pendiente (null si no hay). */
+	abstract void store(String pendingAlert);
+
+	/** La red final: envuelve la pasada entera. */
+	@Override
+	public final void run() {
+		sendFailed = false;
+		try {
+			try {
+				runOnce();
+				incidentOpen = false;
+			} catch (Throwable e) {
+				noteIncident(e);
+				logSafely(() -> log.error("fallo interno en la pasada de '{}': {}", name, typeOf(e)));
+				// la pasada pudo romperse antes de reintentar una alerta: va primero
+				sendPending();
+			}
+			sendInternalFailure();
+		} catch (Throwable e) {
+			// ha fallado la propia red: queda apuntado y avisa la pasada siguiente
+			noteIncident(e);
+		}
+	}
+
+	private void runOnce() {
+		if (firstRun) {
+			firstRun = false;
+			sendPending();
+		}
+		examine();
+	}
+
+	/** Lo pendiente con este aviso añadido. No cambia nada todavía. */
+	final String pendingWith(String alert) {
+		return AlertText.append(pendingAlert, AlertText.singleLine(alert));
+	}
+
+	/** Solo asigna campos, para que no pueda fallar con el estado ya cambiado. */
+	final void changePending(String alerts) {
+		pendingAlert = alerts;
+		unsaved = true;
+	}
+
+	/**
+	 * Se guarda antes de enviar: si Vigía muere entre medias, la alerta no se
+	 * pierde.
+	 */
+	final void saveAndSend() {
+		if (unsaved) {
+			save();
+		}
+		sendPending();
+	}
+
+	private void sendPending() {
+		if (pendingAlert != null && send(pendingAlert)) {
+			pendingAlert = null;
+			save();
+		}
+	}
+
+	/** Solo asigna campos, para que no pueda fallar ni sin memoria. */
+	private void noteIncident(Throwable error) {
+		if (!incidentOpen && unsentFailure == null) {
+			unsentFailure = error.getClass();
+		}
+		incidentOpen = true;
+	}
+
+	private void sendInternalFailure() {
+		if (unsentFailure == null) {
+			return;
+		}
+		String text = "⚠️ " + name + ": fallo interno de Vigía (" + unsentFailure.getSimpleName() + ")";
+		if (send(AlertText.append(null, AlertText.singleLine(text)))) {
+			unsentFailure = null;
+		}
+	}
+
+	/** Devuelve true solo si la alerta se entregó. */
+	private boolean send(String text) {
+		// con el hilo interrumpido Vigía se está parando: lo pendiente se conserva
+		if (sendFailed || Thread.currentThread().isInterrupted()) {
+			return false;
+		}
+		try {
+			notifier.send(text);
+			return true;
+		} catch (Throwable e) {
+			sendFailed = true;
+			// solo el mensaje de AlertException es nuestro y sale sin secretos
+			logSafely(() -> log.error("no se pudo enviar la alerta de '{}': {}", name,
+					e instanceof AlertException ? e.getMessage() : typeOf(e)));
+			return false;
+		}
+	}
+
+	private void save() {
+		unsaved = true;
+		try {
+			store(pendingAlert);
+			unsaved = false;
+		} catch (Throwable e) {
+			logSafely(() -> log.error("no se pudo guardar el estado de '{}': {}", name, DatabaseErrors.describe(e)));
+		}
+	}
+
+	/**
+	 * Un fallo del log no puede cambiar lo que pasa con lo vigilado. Recibe la
+	 * línea como lambda para que preparar sus datos también quede protegido.
+	 */
+	static void logSafely(Runnable line) {
+		try {
+			line.run();
+		} catch (Throwable e) {
+			System.err.println(LOG_FAILED);
+		}
+	}
+
+	static String typeOf(Throwable error) {
+		return error.getClass().getSimpleName();
+	}
+}
