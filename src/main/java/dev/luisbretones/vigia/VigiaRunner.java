@@ -102,12 +102,22 @@ class VigiaRunner implements ApplicationRunner, DisposableBean {
 	}
 
 	private AlertNotifier buildNotifier() {
-		String token = environment.getProperty("VIGIA_TG_TOKEN");
-		String chatId = environment.getProperty("VIGIA_TG_CHAT");
+		String token = telegramSetting("VIGIA_TG_TOKEN");
+		String chatId = telegramSetting("VIGIA_TG_CHAT");
 		if (token == null || token.isBlank() || chatId == null || chatId.isBlank()) {
 			log.warn("VIGIA_TG_TOKEN/VIGIA_TG_CHAT sin definir: las alertas solo saldrán por el log");
 			return new LogNotifier();
 		}
 		return new TelegramNotifier(token, chatId);
+	}
+
+	/** Spring toma "${" por una referencia y enseña el valor si no la resuelve. */
+	private String telegramSetting(String name) {
+		try {
+			return environment.getProperty(name);
+		} catch (IllegalArgumentException e) {
+			// sin la causa: su mensaje lleva el valor
+			throw new IllegalStateException(name + " no es válido: contiene \"${\"");
+		}
 	}
 }

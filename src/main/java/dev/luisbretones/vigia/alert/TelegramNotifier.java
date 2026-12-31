@@ -8,6 +8,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.regex.Pattern;
 
 /**
  * Envía alertas con el método sendMessage del Bot API de Telegram. El token
@@ -17,6 +18,7 @@ public final class TelegramNotifier implements AlertNotifier {
 
 	public static final String DEFAULT_API_BASE = "https://api.telegram.org";
 	private static final Duration TIMEOUT = Duration.ofSeconds(10);
+	private static final Pattern TOKEN_FORMAT = Pattern.compile("[0-9]+:[A-Za-z0-9_-]+");
 
 	private final String token;
 	private final String chatId;
@@ -30,6 +32,10 @@ public final class TelegramNotifier implements AlertNotifier {
 	TelegramNotifier(String token, String chatId, String apiBase) {
 		if (token == null || token.isBlank()) {
 			throw new IllegalArgumentException("token de Telegram vacío");
+		}
+		// URI.create enseñaría el token entero en su error
+		if (!TOKEN_FORMAT.matcher(token).matches()) {
+			throw new IllegalArgumentException("VIGIA_TG_TOKEN no tiene la forma de un token de Telegram");
 		}
 		if (chatId == null || chatId.isBlank()) {
 			throw new IllegalArgumentException("chat ID de Telegram vacío");
