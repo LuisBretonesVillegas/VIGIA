@@ -79,7 +79,7 @@ what development runs use.
 - **Ping targets starting with `-` are rejected**, so a config value can never be
   smuggled in as a ping flag.
 - **A crashing check counts as a failure** and can never kill its own schedule: a
-  task that lets an exception escape `scheduleAtFixedRate` is cancelled forever.
+  task that lets an exception escape `scheduleWithFixedDelay` is cancelled forever.
 - **The Telegram token is redacted** from every error message the notifier can
   throw.
 

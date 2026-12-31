@@ -64,7 +64,8 @@ class RestartTest {
 		}
 
 		@Override
-		public ScheduledFuture<?> scheduleAtFixedRate(Runnable command, long initialDelay, long period, TimeUnit unit) {
+		public ScheduledFuture<?> scheduleWithFixedDelay(Runnable command, long initialDelay, long delay,
+				TimeUnit unit) {
 			tasks.add(command);
 			return null;
 		}

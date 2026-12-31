@@ -54,7 +54,9 @@ public final class CheckScheduler {
 							new ServiceStateMachine(definition.failuresBeforeAlert(), state.status()), notifier, store,
 							state.pendingAlert()));
 		}
-		tasks.forEach((definition, task) -> executor.scheduleAtFixedRate(task, 0, definition.intervalSeconds(),
+		// el intervalo cuenta desde que acaba cada check: tras un bloqueo largo, los
+		// atrasados no salen de golpe ni toman un parpadeo por una caída
+		tasks.forEach((definition, task) -> executor.scheduleWithFixedDelay(task, 0, definition.intervalSeconds(),
 				TimeUnit.SECONDS));
 	}
 
