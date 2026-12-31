@@ -15,7 +15,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "f=$(jq -r '.tool_input.file_path // empty'); case \"$f\" in */src/test/java/*/regression/*) echo \"Bloqueado: los tests de regresion no se editan. Si uno falla, arregla el codigo.\" >&2; exit 2;; esac; exit 0"
+            "command": "f=$(jq -r '.tool_input.file_path // empty'); case \"$f\" in */src/test/java/*/regression/*) [ -e \"$f\" ] || exit 0; echo \"Bloqueado: los tests de regresion no se editan. Si uno falla, arregla el codigo.\" >&2; exit 2;; esac; exit 0"
           }
         ]
       }
