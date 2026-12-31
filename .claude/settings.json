@@ -36,7 +36,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "[ \"$(jq -r .stop_hook_active)\" = true ] && exit 0; JAVA_HOME=$HOME/.jdks/temurin-25.0.4 /home/luis/Proyectos/vigia/mvnw -q -f /home/luis/Proyectos/vigia/pom.xml test 1>&2 || exit 2"
+            "command": "[ \"$(jq -r .stop_hook_active)\" = true ] && exit 0; c=$(git -C /home/luis/Proyectos/vigia status --porcelain --untracked-files=all -- src pom.xml) && [ -z \"$c\" ] && exit 0; JAVA_HOME=$HOME/.jdks/temurin-25.0.4 /home/luis/Proyectos/vigia/mvnw -q -f /home/luis/Proyectos/vigia/pom.xml test 1>&2 || exit 2"
           }
         ]
       }
