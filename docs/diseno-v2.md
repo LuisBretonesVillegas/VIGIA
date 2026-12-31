@@ -151,11 +151,22 @@ Límites conocidos:
 - El 🟢 de la base puede salir antes que los 🟢 de los checks que esperaban a guardarse.
 - Con la base colgada, cada guardado espera hasta que vence su conexión. El 🔴 de un servicio puede tardar unos 6 s
   más, y hasta 36 s si caen ocho a la vez. Ya pasaba antes de este aviso.
-- Si la red se congela, esa cancelación tampoco llega: queda una sesión ocupada por pasada hasta que PostgreSQL lo
+- Si la red se congela, PostgreSQL corta la consulta, pero la sesión inactiva puede quedar abierta hasta que lo
   note. Se puede acotar en el servidor con `tcp_keepalives_*`. Con la base en la misma máquina es poco probable.
-- Al guardar un check no hay ese límite, y una fila de `check_state` bloqueada acumula sesiones hasta que falla también la
-  sonda y un reinicio no conecta. Reproducido, y anterior a este aviso. Está en los pendientes de "Encender".
-- Parar Vigía con la sonda bloqueada puede dejar una sesión esperando hasta que se suelte el bloqueo. Una por parada.
+- Parar Vigía con la sonda bloqueada puede dejar una sesión esperando, 5 s como mucho.
+
+### Límite de cada consulta
+
+Decidido por Luis el 2026-12-31. PostgreSQL corta a los 5 s cada consulta de `vigia_app`, antes de que venza el socket
+(10 s). Si solo se cierra el socket, la sesión sigue esperando una fila bloqueada. Se acumulaba una por pasada hasta
+agotar las conexiones, y Vigía no podía reconectar al reiniciar.
+
+- **Un solo sitio:** `connection-init-sql` en `application.properties`. Se ejecuta al abrir cada conexión, así que
+  `VIGIA_DB_URL` no puede quitarlo. Puesto como `options` del pool, unas `options` en la URL lo borraban sin avisar.
+- **Las migraciones no lo tienen:** van con `vigia_owner` por otra conexión, y cortarlas a medias sería peor. A cambio,
+  una migración que espera un bloqueo deja una sesión en cada reintento del arranque. Por eso, la que altere una tabla
+  existente empieza con su propio `SET LOCAL lock_timeout`, que limita la espera y no la duración.
+- La sonda conserva además su límite propio de 5 s, que ya tenía su test.
 
 ### Resultados contradictorios
 
@@ -187,9 +198,6 @@ Los trabajos en el YAML y la conexión del vigilante al arranque.
 
 - Si un trabajo no se puede comprobar durante un tiempo, aunque la sonda de la base vaya bien, tiene que avisar. Lo
   decide el propio vigilante del trabajo, en su hilo y sin señales cruzadas. Si no, sería un fallo silencioso.
-- Una fila bloqueada no puede acumular sesiones de PostgreSQL. Al guardar un check ya se ha reproducido; al leer y
-  guardar un trabajo hay que probarlo. Propuesta: un límite por sentencia menor que el del socket, como en la sonda.
-  Es también condición para desplegar: guardar los checks ya no espera a "Encender".
 - Si al arrancar falta un trabajo que antes se vigilaba, Vigía manda un aviso por Telegram diciendo cuáles ha
   dejado de vigilar. Nunca en silencio.
 - La llamada a `retireMissing` al arrancar, solo con el YAML ya validado entero y registrando a quién retira. Un
