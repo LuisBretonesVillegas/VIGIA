@@ -102,6 +102,16 @@ el vigilante, su estado y las alertas tras reiniciar.
 
 Además, los errores de la base se registran con `DatabaseErrors.describe`: su mensaje puede llevar datos.
 
+### Obligatorio antes de instalar la 2.0
+
+**Recuperación sin guardar en los checks HTTP y ping.** Si falla el guardado de una recuperación, el 🟢 sale
+igual. Si Vigía se reinicia antes de lograr guardarla, la base sigue en DOWN y la caída siguiente no avisa.
+Comprobado el 2026-12-31; el fallo ya estaba antes de la 2.0b2b.
+
+Arreglo: que el 🟢 espere a estar guardado, sin retener nunca un 🔴. Hay que cambiar el test
+`unaAlertaYaEnviadaNoSeRepiteEnLaSiguienteAunqueNoSeGuardara`, que hoy exige lo contrario. Luis lo autorizó el
+2026-12-31, viendo antes el cambio.
+
 ### Pendiente para la 2.1
 
 - Validar el id del trabajo antes de llegar a la base: longitud, formato, carácter NUL y Unicode mal
