@@ -16,17 +16,20 @@ import dev.luisbretones.vigia.state.ServiceStatus;
 import dev.luisbretones.vigia.state.StateStore;
 
 /**
- * Programa cada check con su propio intervalo. Los hilos del executor no son
- * daemon, así que mantienen vivo el proceso tras arrancar Spring.
+ * Programa cada check con su propio intervalo, y aparte el vigilante de la
+ * base. Los hilos de los executors no son daemon, así que mantienen vivo el
+ * proceso tras arrancar Spring.
  */
 public final class CheckScheduler {
 
+	private static final int DATABASE_INTERVAL_SECONDS = 30;
 	private static final SavedState NEVER_SAVED = new SavedState(ServiceStatus.UP, null);
 
 	private final AlertNotifier notifier;
 	private final StateStore store;
 	private final ScheduledExecutorService executor;
 	private final Function<CheckDefinition, Check> checkFactory;
+	private ScheduledExecutorService databaseExecutor;
 
 	public CheckScheduler(AlertNotifier notifier, StateStore store, ScheduledExecutorService executor) {
 		this(notifier, store, executor, CheckFactory::create);
@@ -60,7 +63,17 @@ public final class CheckScheduler {
 				TimeUnit.SECONDS));
 	}
 
+	/** Vigila la base en su propio executor. Se llama después de start(). */
+	public void watchDatabase(Runnable probe, ScheduledExecutorService databaseExecutor) {
+		this.databaseExecutor = databaseExecutor;
+		databaseExecutor.scheduleWithFixedDelay(new DatabaseTask(probe, notifier), 0, DATABASE_INTERVAL_SECONDS,
+				TimeUnit.SECONDS);
+	}
+
 	public void stop() {
 		executor.shutdownNow();
+		if (databaseExecutor != null) {
+			databaseExecutor.shutdownNow();
+		}
 	}
 }

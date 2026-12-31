@@ -65,7 +65,7 @@ class JobWatchMigrationTest {
 		execute(old.app(), "INSERT INTO job_run (job_id, run_id, outcome, received_at) VALUES ('dump', " + RUN
 				+ ", 'SUCCESS', '2027-06-10T00:20:00Z')");
 
-		assertThat(old.migrate()).isEqualTo(2);
+		assertThat(old.migrate()).isEqualTo(3);
 
 		assertThat(old.hasTable("job_watch")).isTrue();
 		assertThat(old.hasTable("job_run_discarded")).isTrue();

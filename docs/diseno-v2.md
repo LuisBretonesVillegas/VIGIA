@@ -107,8 +107,8 @@ Decidido por Luis el 2026-12-31:
 - **Un 🟢 espera a estar guardado.** Si saliera sin guardar y Vigía se reiniciase, la base seguiría en DOWN y la
   caída siguiente no avisaría. Un 🔴 sale siempre y nunca lo retiene un 🟢 en espera.
 - **Retirar un trabajo limpia su estado** en la misma sentencia: si vuelve, empieza sin DOWN ni alertas viejas.
-- Si la base no responde al leer, el estado no cambia y no hay alerta. Hasta que esté el aviso de base caída, solo
-  queda en el log.
+- Si la base no responde al leer, el estado no cambia y no hay alerta del trabajo. Antes de "Encender" hay que cubrir
+  el caso en que falle solo esa lectura: está en sus pendientes.
 
 Límites conocidos:
 
@@ -127,6 +127,36 @@ vigilante de un trabajo cuando no se puede guardar.
 Con la base caída, estos 🟢 se retrasan hasta que vuelva. Si tampoco se guardó el 🔴 y Vigía se reinicia, ese 🟢 no
 sale nunca: se prefiere a perder el aviso de una caída.
 
+### Aviso de base caída
+
+Decidido el 2026-12-31 por Claude con permiso de Luis, pendiente de que lo revise.
+
+Cada 30 s, una sonda actualiza la hora en `database_probe`, una tabla suya de una
+sola fila. Escribe en vez de leer, porque una base puede responder y no dejar guardar. Si no cambia exactamente
+una fila, es un fallo.
+
+- **Decide solo la sonda.** Tres fallos seguidos dan un 🔴 y el primer acierto, el 🟢. Antes contaban también los
+  fallos al guardar los checks, y las dos señales se contradecían: salían avisos falsos o repetidos.
+- **Va en su propio hilo**, así que una base colgada no quita sitio a los checks. Por eso hay tres conexiones: una
+  por hilo.
+- **Permisos mínimos:** `vigia_app` solo puede actualizar esa hora. No puede leer la tabla, ni añadir ni borrar filas.
+- **Límite de 5 s por sonda**, menor que el del socket (10 s). Así PostgreSQL cancela la sentencia. Si solo se cierra
+  el socket, una fila bloqueada deja una sesión ocupada en cada pasada hasta agotar las conexiones de la base.
+
+Límites conocidos:
+
+- El estado del aviso vive en memoria, porque no se puede guardar en la base caída. Si Vigía se reinicia, puede
+  repetirse el 🔴 o faltar su 🟢.
+- Si la base funciona pero falla solo la tabla o la fila de un check, no hay aviso de base: queda en el log.
+- El 🟢 de la base puede salir antes que los 🟢 de los checks que esperaban a guardarse.
+- Con la base colgada, cada guardado espera hasta que vence su conexión. El 🔴 de un servicio puede tardar unos 6 s
+  más, y hasta 36 s si caen ocho a la vez. Ya pasaba antes de este aviso.
+- Si la red se congela, esa cancelación tampoco llega: queda una sesión ocupada por pasada hasta que PostgreSQL lo
+  note. Se puede acotar en el servidor con `tcp_keepalives_*`. Con la base en la misma máquina es poco probable.
+- Al guardar un check no hay ese límite, y una fila de `check_state` bloqueada acumula sesiones hasta que falla también la
+  sonda y un reinicio no conecta. Reproducido, y anterior a este aviso. Está en los pendientes de "Encender".
+- Parar Vigía con la sonda bloqueada puede dejar una sesión esperando hasta que se suelte el bloqueo. Una por parada.
+
 ### Pendiente para "Encender"
 
 Los trabajos en el YAML y la conexión del vigilante al arranque.
@@ -134,6 +164,11 @@ Los trabajos en el YAML y la conexión del vigilante al arranque.
 **Obligatorio para cerrarlo**, cada punto con su test:
 
 - (Paso "Base caída") Un `REPEATED_DIFFERENT` se registra y avisa. Nunca se trata como un éxito normal.
+- Si un trabajo no se puede comprobar durante un tiempo, aunque la sonda de la base vaya bien, tiene que avisar. Lo
+  decide el propio vigilante del trabajo, en su hilo y sin señales cruzadas. Si no, sería un fallo silencioso.
+- Una fila bloqueada no puede acumular sesiones de PostgreSQL. Al guardar un check ya se ha reproducido; al leer y
+  guardar un trabajo hay que probarlo. Propuesta: un límite por sentencia menor que el del socket, como en la sonda.
+  Es también condición para desplegar: guardar los checks ya no espera a "Encender".
 - Si al arrancar falta un trabajo que antes se vigilaba, Vigía manda un aviso por Telegram diciendo cuáles ha
   dejado de vigilar. Nunca en silencio.
 - La llamada a `retireMissing` al arrancar, solo con el YAML ya validado entero y registrando a quién retira. Un

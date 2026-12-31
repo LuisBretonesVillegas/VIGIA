@@ -23,6 +23,7 @@ import dev.luisbretones.vigia.alert.LogNotifier;
 import dev.luisbretones.vigia.alert.TelegramNotifier;
 import dev.luisbretones.vigia.config.CheckDefinition;
 import dev.luisbretones.vigia.config.ChecksConfigLoader;
+import dev.luisbretones.vigia.persistence.JdbcDatabaseProbe;
 import dev.luisbretones.vigia.persistence.JdbcStateStore;
 import dev.luisbretones.vigia.scheduler.CheckFactory;
 import dev.luisbretones.vigia.scheduler.CheckScheduler;
@@ -91,6 +92,8 @@ class VigiaRunner implements ApplicationRunner, DisposableBean {
 		}
 		scheduler = new CheckScheduler(notifier, store, Executors.newScheduledThreadPool(2));
 		scheduler.start(definitions, saved);
+		// en un hilo propio: una base colgada no frena los checks, ni al revés
+		scheduler.watchDatabase(new JdbcDatabaseProbe(dataSource), Executors.newSingleThreadScheduledExecutor());
 	}
 
 	@Override
