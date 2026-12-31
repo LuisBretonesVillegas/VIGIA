@@ -75,7 +75,7 @@ class MonitorTaskPersistenceTest {
 	}
 
 	@Test
-	void siElEnvioFallaLaAlertaSiguePendienteYNoSeReintentaEnCadaPasada() {
+	void siElEnvioFallaLaAlertaSiguePendienteYSeReintentaEnCadaPasada() {
 		notifier.failing = true;
 		MonitorTask task = task(1, ServiceStatus.UP, null);
 
@@ -83,7 +83,7 @@ class MonitorTaskPersistenceTest {
 		run(task, FALLO);
 		run(task, FALLO);
 
-		assertThat(notifier.attempts).hasSize(1);
+		assertThat(notifier.attempts).hasSize(3);
 		assertThat(row()).isEqualTo(new SavedState(ServiceStatus.DOWN, notifier.attempts.get(0)));
 	}
 
@@ -132,7 +132,7 @@ class MonitorTaskPersistenceTest {
 		store.failing = false;
 		run(task, FALLO);
 
-		assertThat(notifier.attempts).hasSize(1);
+		assertThat(notifier.attempts).hasSize(2);
 		assertThat(row()).isEqualTo(new SavedState(ServiceStatus.DOWN, notifier.attempts.get(0)));
 	}
 
@@ -211,7 +211,7 @@ class MonitorTaskPersistenceTest {
 	}
 
 	@Test
-	void siLaPendienteFallaAlArrancarSeHaceElCheckYNoSeReintentaEnCadaPasada() {
+	void siLaPendienteFallaAlArrancarSeHaceElCheckYSeReintentaEnCadaPasada() {
 		notifier.failing = true;
 		MonitorTask task = task(1, ServiceStatus.DOWN, "aviso de antes");
 
@@ -220,7 +220,7 @@ class MonitorTaskPersistenceTest {
 		run(task, FALLO);
 
 		assertThat(checksRun).isEqualTo(3);
-		assertThat(notifier.attempts).containsExactly("aviso de antes");
+		assertThat(notifier.attempts).containsExactly("aviso de antes", "aviso de antes", "aviso de antes");
 	}
 
 	@Test

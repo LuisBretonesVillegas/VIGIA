@@ -161,7 +161,7 @@ class RestartTest {
 		notifier.failing = true;
 		new Vigia(1, "web").pasadas(3);
 		String pending = notifier.attempts.get(0);
-		assertThat(notifier.attempts).hasSize(1);
+		assertThat(notifier.attempts).hasSize(3);
 		assertThat(database.row("web")).isEqualTo(new SavedState(ServiceStatus.DOWN, pending));
 
 		notifier.failing = false;

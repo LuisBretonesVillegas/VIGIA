@@ -48,10 +48,13 @@ final class MonitorTask implements Runnable {
 
 	@Override
 	public void run() {
+		// un intento fallido por pasada como mucho: con Telegram colgado tarda 10 s
+		boolean failedThisRun = false;
 		if (firstRun) {
 			firstRun = false;
 			if (pendingAlert != null) {
 				sendPending();
+				failedThisRun = pendingAlert != null;
 			}
 		}
 
@@ -77,6 +80,9 @@ final class MonitorTask implements Runnable {
 			if (unsaved) {
 				save();
 			}
+			if (pendingAlert != null && !failedThisRun) {
+				sendPending();
+			}
 			return;
 		}
 		String text = switch (event) {
@@ -91,7 +97,9 @@ final class MonitorTask implements Runnable {
 		// se guarda antes de enviar: si Vigía muere entre medias, la alerta no se
 		// pierde
 		save();
-		sendPending();
+		if (!failedThisRun) {
+			sendPending();
+		}
 	}
 
 	private void sendPending() {
