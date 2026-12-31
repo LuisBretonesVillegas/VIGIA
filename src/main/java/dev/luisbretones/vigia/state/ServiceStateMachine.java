@@ -8,14 +8,19 @@ package dev.luisbretones.vigia.state;
 public final class ServiceStateMachine {
 
 	private final int failuresBeforeAlert;
-	private ServiceStatus status = ServiceStatus.UP;
+	private ServiceStatus status;
 	private int consecutiveFailures = 0;
 
 	public ServiceStateMachine(int failuresBeforeAlert) {
+		this(failuresBeforeAlert, ServiceStatus.UP);
+	}
+
+	public ServiceStateMachine(int failuresBeforeAlert, ServiceStatus initialStatus) {
 		if (failuresBeforeAlert < 1) {
 			throw new IllegalArgumentException("failuresBeforeAlert debe ser >= 1, recibido: " + failuresBeforeAlert);
 		}
 		this.failuresBeforeAlert = failuresBeforeAlert;
+		this.status = initialStatus;
 	}
 
 	public synchronized AlertEvent onResult(boolean success) {

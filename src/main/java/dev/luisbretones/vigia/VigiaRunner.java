@@ -1,9 +1,15 @@
 package dev.luisbretones.vigia;
 
 import java.nio.file.Path;
+import java.time.Clock;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.Executors;
 
+import javax.sql.DataSource;
+
+import org.flywaydb.core.Flyway;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.DisposableBean;
@@ -17,7 +23,12 @@ import dev.luisbretones.vigia.alert.LogNotifier;
 import dev.luisbretones.vigia.alert.TelegramNotifier;
 import dev.luisbretones.vigia.config.CheckDefinition;
 import dev.luisbretones.vigia.config.ChecksConfigLoader;
+import dev.luisbretones.vigia.persistence.JdbcStateStore;
+import dev.luisbretones.vigia.scheduler.CheckFactory;
 import dev.luisbretones.vigia.scheduler.CheckScheduler;
+import dev.luisbretones.vigia.startup.DatabaseWaiter;
+import dev.luisbretones.vigia.state.SavedState;
+import dev.luisbretones.vigia.state.StateStore;
 
 @Component
 class VigiaRunner implements ApplicationRunner, DisposableBean {
@@ -25,10 +36,15 @@ class VigiaRunner implements ApplicationRunner, DisposableBean {
 	private static final Logger log = LoggerFactory.getLogger(VigiaRunner.class);
 
 	private final Environment environment;
+	private final Flyway flyway;
+	private final DataSource dataSource;
 	private CheckScheduler scheduler;
+	private boolean stopped;
 
-	VigiaRunner(Environment environment) {
+	VigiaRunner(Environment environment, Flyway flyway, DataSource dataSource) {
 		this.environment = environment;
+		this.flyway = flyway;
+		this.dataSource = dataSource;
 	}
 
 	@Override
@@ -39,13 +55,47 @@ class VigiaRunner implements ApplicationRunner, DisposableBean {
 					"falta la propiedad vigia.config (ruta al checks.yml). Ejemplo: --vigia.config=/opt/vigia/checks.yml");
 		}
 		List<CheckDefinition> definitions = ChecksConfigLoader.load(Path.of(configPath));
-		scheduler = new CheckScheduler(buildNotifier(), Executors.newScheduledThreadPool(2));
-		scheduler.start(definitions);
+		// lo que esperar a la base no arregla debe fallar antes de esperarla
+		definitions.forEach(CheckFactory::create);
+		rejectCredentialsInDatabaseUrl();
+		List<String> names = definitions.stream().map(CheckDefinition::name).toList();
+		AlertNotifier notifier = buildNotifier();
+		StateStore store = new JdbcStateStore(dataSource);
+		Map<String, SavedState> saved = new HashMap<>();
+		new DatabaseWaiter(notifier, Clock.systemUTC(), Thread::sleep).await(() -> {
+			flyway.migrate();
+			store.resetMissing(names);
+			saved.putAll(store.loadAll());
+		});
+		startScheduler(notifier, store, definitions, saved);
 		log.info("Vigía en marcha: {} checks cargados desde {}", definitions.size(), configPath);
 	}
 
+	/**
+	 * El driver no admite usuario:contraseña@servidor y escribiría la contraseña en
+	 * el log. Se rechaza cualquier "@": la contraseña podría llevar un "?".
+	 */
+	private void rejectCredentialsInDatabaseUrl() {
+		String url = environment.getProperty("spring.datasource.url", "");
+		if (url.contains("@")) {
+			throw new IllegalStateException("VIGIA_DB_URL no puede llevar usuario ni contraseña:"
+					+ " van en VIGIA_DB_USER y VIGIA_DB_PASSWORD");
+		}
+	}
+
+	private synchronized void startScheduler(AlertNotifier notifier, StateStore store,
+			List<CheckDefinition> definitions, Map<String, SavedState> saved) {
+		// destroy() llega desde otro hilo, quizá mientras se esperaba a la base
+		if (stopped) {
+			throw new IllegalStateException("Vigía se ha parado antes de empezar a vigilar");
+		}
+		scheduler = new CheckScheduler(notifier, store, Executors.newScheduledThreadPool(2));
+		scheduler.start(definitions, saved);
+	}
+
 	@Override
-	public void destroy() {
+	public synchronized void destroy() {
+		stopped = true;
 		if (scheduler != null) {
 			scheduler.stop();
 		}

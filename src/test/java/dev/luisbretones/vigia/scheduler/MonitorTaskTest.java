@@ -12,6 +12,7 @@ import dev.luisbretones.vigia.check.CheckResult;
 import dev.luisbretones.vigia.config.CheckDefinition;
 import dev.luisbretones.vigia.config.CheckType;
 import dev.luisbretones.vigia.state.ServiceStateMachine;
+import dev.luisbretones.vigia.support.InMemoryStateStore;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatNoException;
@@ -32,7 +33,8 @@ class MonitorTaskTest {
 	}
 
 	private static MonitorTask task(CheckDefinition definition, Check check, AlertNotifier notifier) {
-		return new MonitorTask(definition, check, new ServiceStateMachine(definition.failuresBeforeAlert()), notifier);
+		return new MonitorTask(definition, check, new ServiceStateMachine(definition.failuresBeforeAlert()), notifier,
+				new InMemoryStateStore(), null);
 	}
 
 	@Test

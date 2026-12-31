@@ -1,6 +1,8 @@
 package dev.luisbretones.vigia.scheduler;
 
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
@@ -8,7 +10,10 @@ import java.util.function.Function;
 import dev.luisbretones.vigia.alert.AlertNotifier;
 import dev.luisbretones.vigia.check.Check;
 import dev.luisbretones.vigia.config.CheckDefinition;
+import dev.luisbretones.vigia.state.SavedState;
 import dev.luisbretones.vigia.state.ServiceStateMachine;
+import dev.luisbretones.vigia.state.ServiceStatus;
+import dev.luisbretones.vigia.state.StateStore;
 
 /**
  * Programa cada check con su propio intervalo. Los hilos del executor no son
@@ -16,27 +21,41 @@ import dev.luisbretones.vigia.state.ServiceStateMachine;
  */
 public final class CheckScheduler {
 
+	private static final SavedState NEVER_SAVED = new SavedState(ServiceStatus.UP, null);
+
 	private final AlertNotifier notifier;
+	private final StateStore store;
 	private final ScheduledExecutorService executor;
 	private final Function<CheckDefinition, Check> checkFactory;
 
-	public CheckScheduler(AlertNotifier notifier, ScheduledExecutorService executor) {
-		this(notifier, executor, CheckFactory::create);
+	public CheckScheduler(AlertNotifier notifier, StateStore store, ScheduledExecutorService executor) {
+		this(notifier, store, executor, CheckFactory::create);
 	}
 
-	CheckScheduler(AlertNotifier notifier, ScheduledExecutorService executor,
+	CheckScheduler(AlertNotifier notifier, StateStore store, ScheduledExecutorService executor,
 			Function<CheckDefinition, Check> checkFactory) {
 		this.notifier = notifier;
+		this.store = store;
 		this.executor = executor;
 		this.checkFactory = checkFactory;
 	}
 
-	public void start(List<CheckDefinition> definitions) {
+	/**
+	 * Cada check sigue donde lo dejó según {@code saved}; sin estado guardado
+	 * empieza en UP.
+	 */
+	public void start(List<CheckDefinition> definitions, Map<String, SavedState> saved) {
+		// primero se crean todas: si una falla, no queda ninguna programada
+		Map<CheckDefinition, MonitorTask> tasks = new LinkedHashMap<>();
 		for (CheckDefinition definition : definitions) {
-			MonitorTask task = new MonitorTask(definition, checkFactory.apply(definition),
-					new ServiceStateMachine(definition.failuresBeforeAlert()), notifier);
-			executor.scheduleAtFixedRate(task, 0, definition.intervalSeconds(), TimeUnit.SECONDS);
+			SavedState state = saved.getOrDefault(definition.name(), NEVER_SAVED);
+			tasks.put(definition,
+					new MonitorTask(definition, checkFactory.apply(definition),
+							new ServiceStateMachine(definition.failuresBeforeAlert(), state.status()), notifier, store,
+							state.pendingAlert()));
 		}
+		tasks.forEach((definition, task) -> executor.scheduleAtFixedRate(task, 0, definition.intervalSeconds(),
+				TimeUnit.SECONDS));
 	}
 
 	public void stop() {

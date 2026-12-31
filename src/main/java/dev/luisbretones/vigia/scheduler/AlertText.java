@@ -1,0 +1,72 @@
+package dev.luisbretones.vigia.scheduler;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * Texto de las alertas: un aviso por línea y nunca más de {@link #MAX_LENGTH}
+ * caracteres, porque Telegram rechaza los mensajes de más de 4096.
+ */
+final class AlertText {
+
+	private static final int MAX_LENGTH = 4000;
+	// caben la primera línea, la de omitidos y la última
+	private static final int MAX_LINE_WHEN_FULL = 1950;
+	private static final String OMITTED_PREFIX = "… avisos omitidos: ";
+	private static final Pattern OMITTED = Pattern.compile(OMITTED_PREFIX + "(\\d{1,9})");
+	private static final Pattern LINE_BREAK_OR_CONTROL = Pattern.compile("[\\p{Cc}\\u2028\\u2029]");
+
+	private AlertText() {
+	}
+
+	static String singleLine(String text) {
+		return LINE_BREAK_OR_CONTROL.matcher(text).replaceAll(" ");
+	}
+
+	/**
+	 * Añade un aviso a los pendientes ({@code null} si no hay). Si no caben todos,
+	 * conserva el primero y los más recientes y cuenta los omitidos.
+	 */
+	static String append(String pending, String alert) {
+		String text = pending == null ? cut(alert, MAX_LENGTH) : pending + "\n" + alert;
+		if (text.length() <= MAX_LENGTH) {
+			return text;
+		}
+		List<String> recent = new ArrayList<>();
+		for (String line : text.split("\n")) {
+			recent.add(cut(line, MAX_LINE_WHEN_FULL));
+		}
+		String first = recent.removeFirst();
+		int omitted = 0;
+		Matcher previous = OMITTED.matcher(recent.getFirst());
+		if (previous.matches()) {
+			omitted = Integer.parseInt(previous.group(1));
+			recent.removeFirst();
+		}
+		text = join(first, omitted, recent);
+		while (text.length() > MAX_LENGTH) {
+			recent.removeFirst();
+			omitted++;
+			text = join(first, omitted, recent);
+		}
+		return text;
+	}
+
+	private static String join(String first, int omitted, List<String> recent) {
+		String marker = omitted == 0 ? "" : OMITTED_PREFIX + omitted + "\n";
+		return first + "\n" + marker + String.join("\n", recent);
+	}
+
+	private static String cut(String text, int max) {
+		if (text.length() <= max) {
+			return text;
+		}
+		int end = max - 1;
+		if (Character.isHighSurrogate(text.charAt(end - 1))) {
+			end--; // no partir un emoji
+		}
+		return text.substring(0, end) + "…";
+	}
+}

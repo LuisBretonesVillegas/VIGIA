@@ -61,6 +61,11 @@ public final class ChecksConfigLoader {
 			}
 			CheckDefinition definition = new CheckDefinition(string(map, "name"), CheckType.from(string(map, "type")),
 					string(map, "target"), integer(map, "interval_seconds"), integer(map, "failures_before_alert"));
+			// PostgreSQL no admite el carácter nulo y el nombre sale en logs y alertas
+			String printable = definition.name().replaceAll("\\p{Cc}", "?");
+			if (!printable.equals(definition.name())) {
+				throw new ConfigException("'name' del check '" + printable + "' tiene caracteres de control");
+			}
 			if (!names.add(definition.name())) {
 				throw new ConfigException("nombre de check duplicado: '" + definition.name() + "'");
 			}
