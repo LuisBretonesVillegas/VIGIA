@@ -8,21 +8,81 @@ saltándote una regla.
 
 ## Proyecto
 
-- **Qué es:** Vigía — monitor del homelab ED50. Checks HTTP y ping contra los servicios en
-  producción y alertas por Telegram solo en cambio de estado (UP→DOWN y DOWN→UP).
+- **Qué es:** Vigía, vigilante del homelab ED50. Su propósito principal desde la v2 es
+  comprobar que **los trabajos programados se han hecho y han salido bien**, sobre todo las
+  copias de seguridad. Nace de unos backups que fallaron en silencio durante años.
+- **De dónde viene:** la v1 solo pregunta por HTTP y ping si un servicio responde. Eso se
+  mantiene sin cambios, pero ya no es la razón de ser del proyecto.
+- **Qué no es:** un sustituto de Prometheus. Discos, temperatura, memoria y SAI los mira
+  Prometheus. Vigía mira si el trabajo se ha hecho.
 - **Stack:** Java 21, Spring Boot 4.1.0, Maven con wrapper (`./mvnw`).
 - **Entrada principal:** `src/main/java/dev/luisbretones/vigia/VigiaApplication.java`
 - **Contexto extra:** @README.md
-- **Alcance v1:** checks http/ping + alertas de caída y recuperación. Fuera de alcance:
-  panel web, métricas, endpoints HTTP propios, heartbeat. No añadas nada de eso.
-- **Despliegue final:** jar en un LXC Debian como servicio systemd, usuario sin privilegios.
+  El README describe la v1. Si choca con este archivo, manda este archivo.
+- **Despliegue:** jar en un LXC Debian como servicio systemd, usuario sin privilegios.
+  Más adelante, contenedor en Kubernetes. No adelantes nada de Kubernetes todavía.
+  Sigue en Java con Spring Boot (decidido el 2026-12-31). No propongas reescribirlo.
 
-## Regla de la pizarra
+## Vigía v2: check-in con plazo
 
-Este es un proyecto de aprendizaje. Claude genera scaffolding, pom, config y unidad
-systemd; el motor de checks, el scheduler, la máquina de estados y la lógica de alertas
-los escribe Luis a mano. Si te pido que escribas esas clases, recuérdame esta regla
-antes de hacerlo.
+Cada trabajo avisa a Vigía **solo cuando ha terminado y ha superado sus comprobaciones**.
+Si el aviso no llega antes del plazo, Vigía alerta. Lo que se vigila es la ausencia.
+
+- **Plazo** = siguiente ejecución prevista tras el último éxito + tolerancia (`grace`).
+  Cron en Europe/Madrid. Siempre con un `java.time.Clock` inyectado, nunca `now()` directo.
+- **Señales:** `start`, `success` (bytes, duración, sha256, código de salida) y `fail` (motivo).
+- **Pasa a DOWN si:** vence el plazo, llega un `fail`, un `start` supera `max_runtime` o el
+  tamaño se desvía demasiado de la mediana reciente.
+- **Se conserva la propiedad central:** una alerta por incidente y otra por recuperación.
+- **La máquina de estados sigue sin importar nada de Spring.**
+- **Idempotencia por `run_id`:** un reintento no duplica la ejecución.
+- **Al reiniciar** se recalculan los plazos desde lo guardado. Un plazo vencido durante la
+  caída genera una sola alerta.
+
+| Entrega | Contenido | Se cierra cuando |
+|---|---|---|
+| 2.0 | Persistencia en PostgreSQL con Flyway | Reiniciar no genera ni pierde alertas |
+| 2.1 | API de check-in y volcados de PostgreSQL y MariaDB | Detecta un volcado roto a propósito |
+| 2.2 | Copias de Proxmox (vzdump) y rsync | Detecta un plazo vencido, simulado y real |
+| 2.3 | Hyper Backup | El parser pasa con líneas reales del log |
+| 2.4 | Tamaños anómalos e informe semanal | Detecta un volcado truncado |
+| 2.5 | Outbox hacia Alertmanager, métricas y heartbeat | La alerta llega aunque Alertmanager haya caído |
+
+**De una en una y en orden.** No empieces una entrega sin cerrar la anterior, ni metas en una
+lo que toca en otra. **Fuera de alcance en toda la v2:** alta disponibilidad y la app (panel, tickets
+y avisos propios), que será la v3.
+
+Diseño completo en `docs/diseno-v2.md`. Cada entrega se construye con `/entrega 2.x`, que dirige a
+`probador`, `constructor`, `rompedor` y `seguridad`.
+
+## Regla de la explicación
+
+Sustituye a la regla de la pizarra de la v1. En la v2 los agentes sí escriben el motor, el
+scheduler, la máquina de estados y las alertas, con esta condición: **nada se da por bueno si
+Luis no sabe explicarlo.**
+
+- Cambios pequeños, que se puedan leer de una sentada.
+- Al cerrar cada cambio, explica en español sencillo qué problema resuelve, cómo funciona,
+  qué alternativa se descartó y cómo se deshace.
+- Termina con dos o tres preguntas para que Luis compruebe que lo ha entendido.
+- Las decisiones de diseño se proponen, no se toman: las decide Luis.
+
+## Seguridad: regla absoluta
+
+Manda sobre plazos, comodidad y funciones nuevas. Es la única regla de este archivo que **no** se
+salta porque se pida en el chat: si una petición la rompe, para, explícalo y propón otra forma.
+Lo que no se pueda hacer seguro no se hace.
+
+La v1 no aceptaba conexiones. La v2 abre una API, así que cada entrega se revisa con esto:
+
+- Un token por trabajo, en la cabecera `Authorization`. Solo se guarda su hash y se compara en
+  tiempo constante. Un token solo sirve para su trabajo.
+- Sin token válido no se revela si el trabajo existe.
+- Límite de tamaño en las peticiones y de frecuencia por cliente.
+- Todo lo que llega es hostil: se valida, no se concatena en SQL ni en comandos, y se limpia
+  antes de escribirlo en un log o en un mensaje de Telegram.
+- El usuario de la base de datos tiene los permisos mínimos.
+- La API es solo de la red interna. Nunca se publica en Internet.
 
 ## Comandos
 
@@ -84,9 +144,11 @@ Escribe el plan antes de escribir código: qué archivos cambian, qué interface
 Si el plan tiene decisiones ambiguas, pregúntame **antes** de implementar, no después.
 
 ### 3. RED — test que falla primero
-- Escribe un test que describa el comportamiento deseado.
-- Ejecútalo y **confirma que falla**. Pega la salida.
-- Si pasa antes de existir la implementación, el test está mal: bórralo y reescríbelo.
+- Escribe primero **todos** los tests del cambio: el comportamiento deseado, las restricciones,
+  los límites y lo que no debe poder pasar (seguridad incluida). Enséñame la lista en español
+  sencillo antes de implementar.
+- Ejecútalos y **confirma que fallan** por el motivo esperado. Pega la salida.
+- Si alguno pasa antes de existir la implementación, el test está mal: bórralo y reescríbelo.
 - **NUNCA** escribas implementación antes de tener un test en rojo.
 
 ### 4. GREEN — mínimo código para pasar
@@ -107,8 +169,8 @@ Un revisor al que le pides fallos siempre encuentra alguno; no persigas todos o 
 con abstracciones y código defensivo de más.
 
 ### 8. Commit
-Solo cuando yo lo pida (reviso el diff antes). Mensaje descriptivo, en imperativo,
-explicando el *porqué* no el *qué*. Un commit por cambio lógico.
+Al cerrar un cambio lógico completo, según la sección **Git**. Mensaje descriptivo, en
+imperativo, explicando el *porqué* no el *qué*.
 
 ---
 
@@ -136,6 +198,7 @@ punto que aplique escribe un test que intente romperlo:
 - Variable de entorno ausente o vacía.
 
 **Seguridad**
+- Petición sin token, con token de otro trabajo, repetida, enorme o con campos inesperados.
 - Secretos o credenciales en el código, en logs o en mensajes de error.
 - Datos sensibles expuestos en trazas de error.
 
@@ -187,8 +250,13 @@ Si crees que una de estas está justificada, **para y pregúntame**. No la apliq
 ## Git
 
 - Rama única: `main`.
-- Haz commit al cerrar cada hito lógico, sin preguntar (pedido el 2026-08-07). Push solo
-  cuando yo lo pida.
+- **Commit** sin preguntar, al cerrar un cambio lógico completo. No uno por cada prompt ni por
+  cada archivo tocado.
+  - Un commit, una idea: no mezcles una función nueva con un refactor o un arreglo.
+  - Solo con la suite en verde. Nada a medias ni que no compile.
+  - El test va en el mismo commit que el código que prueba.
+  - Revisa el diff antes: sin secretos, sin restos de depuración y sin cambios ajenos.
+- **Push solo cuando Luis lo diga.** Que haya commits pendientes no es permiso para subirlos.
 - No hagas `git add .` — añade archivos explícitamente.
 - No reescribas historia (`rebase`, `--force`, `reset --hard`) sin que te lo pida.
 
