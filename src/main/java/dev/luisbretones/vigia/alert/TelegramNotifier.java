@@ -60,7 +60,7 @@ public final class TelegramNotifier implements AlertNotifier {
 					TIMEOUT);
 			if (response.statusCode() != 200) {
 				throw new AlertException(
-						"Telegram devolvió HTTP " + response.statusCode() + ": " + redact(truncate(response.body())));
+						"Telegram devolvió HTTP " + response.statusCode() + ": " + truncate(redact(response.body())));
 			}
 		} catch (IOException e) {
 			throw new AlertException("fallo de red enviando a Telegram: " + redact(e.getMessage()));
@@ -70,8 +70,9 @@ public final class TelegramNotifier implements AlertNotifier {
 		}
 	}
 
+	/** Antes de recortar: un token partido por el corte ya no se reconocería. */
 	private String redact(String text) {
-		return text == null ? "" : text.replace(token, "***");
+		return text == null ? "" : text.replace(token, "***").replaceAll("\\p{Cc}", " ");
 	}
 
 	private static String truncate(String text) {
