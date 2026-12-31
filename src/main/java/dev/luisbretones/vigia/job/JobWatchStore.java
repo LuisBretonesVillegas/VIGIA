@@ -15,8 +15,9 @@ public interface JobWatchStore {
 
 	/**
 	 * Marca como retirados, sin borrarlos, los trabajos guardados que no estén en
-	 * la lista. Con la lista vacía los retira todos. Un id nulo se rechaza con
-	 * IllegalArgumentException.
+	 * la lista, y en la misma operación deja su estado en UP, sin alerta pendiente
+	 * ni último éxito. Con la lista vacía los retira todos. Un id nulo se rechaza
+	 * con IllegalArgumentException.
 	 */
 	void retireMissing(Collection<String> declaredIds);
 }

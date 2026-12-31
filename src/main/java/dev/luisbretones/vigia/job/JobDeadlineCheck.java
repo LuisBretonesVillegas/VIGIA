@@ -2,6 +2,7 @@ package dev.luisbretones.vigia.job;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.util.Optional;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -23,6 +24,11 @@ public final class JobDeadlineCheck {
 
 	/** Un fallo de la base sale como excepción: nunca es un veredicto. */
 	public JobVerdict check(JobDefinition job) {
+		return read(job).verdict();
+	}
+
+	/** Como check(), con el último éxito no descartado, leído una sola vez. */
+	public JobReading read(JobDefinition job) {
 		// antes de leer: un éxito que llegue entretanto no puede parecer del futuro
 		Instant now = clock.instant();
 		Instant since = watches.watchedSince(job.id(), now);
@@ -30,8 +36,9 @@ public final class JobDeadlineCheck {
 		if (discarded > 0) {
 			log.warn("Trabajo {}: {} éxito(s) con fecha futura descartado(s)", job.id(), discarded);
 		}
-		Instant base = runs.lastSuccess(job.id()).filter(last -> last.isAfter(since)).orElse(since);
+		Optional<Instant> lastSuccess = runs.lastSuccess(job.id());
+		Instant base = lastSuccess.filter(last -> last.isAfter(since)).orElse(since);
 		Instant deadline = job.schedule().deadlineAfter(base);
-		return new JobVerdict(!now.isBefore(deadline), deadline);
+		return new JobReading(new JobVerdict(!now.isBefore(deadline), deadline), lastSuccess);
 	}
 }

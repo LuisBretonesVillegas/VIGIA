@@ -87,6 +87,34 @@ siguiente. Hace falta que el reloj se adelante y que Vigía esté parado todo es
 
 Si la base falla no hay respuesta, ni "en plazo" ni "vencido".
 
+### Vigilante de un trabajo (2.0b2b1)
+
+La 2.0b2b va en tres partes, y la conexión es la última para que nunca haya una vigilancia a medias:
+
+| Parte | Contenido |
+|---|---|
+| 2.0b2b1 | El vigilante: estado, alertas y reinicio. Hecho, sin conectar |
+| 2.0b2b2 | Aviso si la base cae con Vigía en marcha y aviso de `REPEATED_DIFFERENT` |
+| 2.0b2b3 | Trabajos en el YAML, `retireMissing`, aviso de los retirados y conexión al arranque |
+
+Decidido por Luis el 2026-12-31:
+
+- **Recuperarse exige dos cosas:** un éxito posterior al último que se conocía al caer, y estar en plazo. Por eso
+  `job_state` guarda ese éxito. Cambiar el horario o atrasar el reloj no da un 🟢. Si ese éxito se descarta por
+  futuro, la referencia baja al último válido.
+- **Un 🟢 espera a estar guardado.** Si saliera sin guardar y Vigía se reiniciase, la base seguiría en DOWN y la
+  caída siguiente no avisaría. Un 🔴 sale siempre y nunca lo retiene un 🟢 en espera.
+- **Retirar un trabajo limpia su estado** en la misma sentencia: si vuelve, empieza sin DOWN ni alertas viejas.
+- Si la base no responde al leer, el estado no cambia y no hay alerta. Hasta la 2.0b2b2 solo queda en el log.
+
+Límites conocidos:
+
+- Si un 🔴 se envía sin poder guardarlo y Vigía se reinicia, puede repetirse o faltar su 🟢.
+- Si Vigía muere entre enviar y guardar, el aviso se repite.
+- Tras corregir un reloj adelantado, si llega un éxito antes de la primera pasada, recupera el siguiente.
+- Si se cae y se recupera con un éxito que ya no está en plazo cuando Vigía lo mira, sigue siendo el mismo
+  incidente: no hay segunda alerta.
+
 ### Pendiente para la 2.0b2b
 
 La 2.0b2a decide si un trabajo está vencido, sin usarse todavía. La 2.0b2b añade los trabajos en el YAML,

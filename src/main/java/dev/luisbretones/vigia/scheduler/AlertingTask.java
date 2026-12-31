@@ -20,6 +20,9 @@ abstract class AlertingTask implements Runnable {
 	private final String name;
 	private final AlertNotifier notifier;
 	private String pendingAlert;
+	// una recuperación que aún no se puede enviar: si saliera sin estar guardada,
+	// tras un reinicio seguiría DOWN y la caída siguiente no avisaría
+	private String heldRecovery;
 	private boolean unsaved;
 	private boolean firstRun = true;
 	// un intento fallido por pasada como mucho: con Telegram colgado tarda 10 s
@@ -53,6 +56,9 @@ abstract class AlertingTask implements Runnable {
 				noteIncident(e);
 				logSafely(() -> log.error("fallo interno en la pasada de '{}': {}", name, typeOf(e)));
 				// la pasada pudo romperse antes de reintentar una alerta: va primero
+				if (heldRecovery != null) {
+					save();
+				}
 				sendPending();
 			}
 			sendInternalFailure();
@@ -72,12 +78,28 @@ abstract class AlertingTask implements Runnable {
 
 	/** Lo pendiente con este aviso añadido. No cambia nada todavía. */
 	final String pendingWith(String alert) {
-		return AlertText.append(pendingAlert, AlertText.singleLine(alert));
+		return AlertText.append(allPending(), AlertText.singleLine(alert));
 	}
 
 	/** Solo asigna campos, para que no pueda fallar con el estado ya cambiado. */
 	final void changePending(String alerts) {
 		pendingAlert = alerts;
+		// ya va dentro de alerts, delante de la caída: no puede quedarse esperando
+		heldRecovery = null;
+		unsaved = true;
+	}
+
+	/**
+	 * El aviso, ya en una línea, no se envía hasta que se guarde. Solo asigna
+	 * campos.
+	 */
+	final void holdRecovery(String alert) {
+		heldRecovery = alert;
+		unsaved = true;
+	}
+
+	/** Para un cambio de estado que no trae aviso. */
+	final void markUnsaved() {
 		unsaved = true;
 	}
 
@@ -97,6 +119,11 @@ abstract class AlertingTask implements Runnable {
 			pendingAlert = null;
 			save();
 		}
+	}
+
+	/** Lo que se puede enviar seguido de lo que espera. */
+	private String allPending() {
+		return heldRecovery == null ? pendingAlert : AlertText.append(pendingAlert, heldRecovery);
 	}
 
 	/** Solo asigna campos, para que no pueda fallar ni sin memoria. */
@@ -138,7 +165,10 @@ abstract class AlertingTask implements Runnable {
 	private void save() {
 		unsaved = true;
 		try {
-			store(pendingAlert);
+			String all = allPending();
+			store(all);
+			pendingAlert = all;
+			heldRecovery = null;
 			unsaved = false;
 		} catch (Throwable e) {
 			logSafely(() -> log.error("no se pudo guardar el estado de '{}': {}", name, DatabaseErrors.describe(e)));

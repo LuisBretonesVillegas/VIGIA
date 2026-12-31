@@ -54,8 +54,15 @@ public final class JdbcWatchStore implements JobWatchStore {
 		if (declaredIds.stream().anyMatch(Objects::isNull)) {
 			throw new IllegalArgumentException("Hay un id nulo en la lista de trabajos");
 		}
-		jdbc.update("UPDATE job_watch SET retired = true WHERE job_id <> ALL (?) AND NOT retired",
-				statement -> statement.setArray(1,
-						statement.getConnection().createArrayOf("text", declaredIds.toArray())));
+		// una sola sentencia: nadie queda retirado con su estado viejo
+		jdbc.update("""
+				WITH newly_retired AS (
+					UPDATE job_watch SET retired = true
+					WHERE job_id <> ALL (?) AND NOT retired
+					RETURNING job_id)
+				UPDATE job_state SET status = 'UP', pending_alert = NULL, last_success = NULL, updated_at = now()
+				FROM newly_retired WHERE job_state.job_id = newly_retired.job_id
+				""", statement -> statement.setArray(1,
+				statement.getConnection().createArrayOf("text", declaredIds.toArray())));
 	}
 }
