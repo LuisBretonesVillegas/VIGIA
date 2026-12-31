@@ -121,6 +121,20 @@ abstract class AlertingTask implements Runnable {
 		}
 	}
 
+	/**
+	 * Para avisos que no dependen del estado. No adelantan la recuperación que
+	 * espera a guardarse, y solo entran si no hay nada pendiente: si no, muchos
+	 * seguidos expulsarían una caída al recortar el mensaje.
+	 */
+	final boolean queueIfNothingPending(String alerts) {
+		if (pendingAlert != null) {
+			return false;
+		}
+		pendingAlert = alerts;
+		unsaved = true;
+		return true;
+	}
+
 	/** Lo que se puede enviar seguido de lo que espera. */
 	private String allPending() {
 		return heldRecovery == null ? pendingAlert : AlertText.append(pendingAlert, heldRecovery);
@@ -162,7 +176,8 @@ abstract class AlertingTask implements Runnable {
 		}
 	}
 
-	private void save() {
+	/** Si falla, queda sin guardar y se reintenta. */
+	final void save() {
 		unsaved = true;
 		try {
 			String all = allPending();

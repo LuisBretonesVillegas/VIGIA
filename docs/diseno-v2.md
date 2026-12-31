@@ -64,7 +64,7 @@ medias:
 |---|---|
 | Memoria de los checks | El estado de HTTP y ping sobrevive a un reinicio. Hecho |
 | Plazos y vigilante | Ejecuciones, plazos y vigilante de un trabajo. Hecho, sin conectar |
-| Base caída | El 🟢 de HTTP y ping espera a guardarse, aviso si la base cae con Vigía en marcha y aviso de `REPEATED_DIFFERENT` |
+| Base caída | El 🟢 de HTTP y ping espera a guardarse, aviso si la base cae con Vigía en marcha y aviso de `REPEATED_DIFFERENT`. Hecho |
 | Encender | Trabajos en el YAML, `retireMissing`, aviso de los retirados y conexión al arranque. Cierra la 2.0 |
 
 ### Inicio de vigilancia y éxitos futuros
@@ -157,13 +157,34 @@ Límites conocidos:
   sonda y un reinicio no conecta. Reproducido, y anterior a este aviso. Está en los pendientes de "Encender".
 - Parar Vigía con la sonda bloqueada puede dejar una sesión esperando hasta que se suelte el bloqueo. Una por parada.
 
+### Resultados contradictorios
+
+Decidido el 2026-12-31 por Claude con permiso de Luis, pendiente de que lo revise.
+
+Si una ejecución (`run_id`) llega dos veces con resultados distintos, vale el primero. Un fallo seguido de un éxito no
+mueve el plazo ni recupera el trabajo. La contradicción queda en el log y sale un ⚠️ por Telegram.
+
+- Quien recibe solo lo apunta. **Lo envía el vigilante del trabajo** en su siguiente pasada, con el mismo guardado y
+  reintento que sus otros avisos, aunque la base no responda.
+- El ⚠️ no adelanta un 🟢 que espera a estar guardado, y **no sale hasta que no queda otro aviso por enviar**. El mensaje
+  tiene un tope de tamaño: con Telegram caído, muchos ⚠️ seguidos expulsaban un 🔴 pendiente.
+- Cada ejecución avisa una vez, aunque se repita. Se recuerdan las últimas 100, para que la memoria no crezca.
+
+Hecho, sin conectar: no recibe nada hasta la API de la 2.1.
+
+Límites conocidos:
+
+- Tras un reinicio, o después de otras 100 contradicciones, la misma puede avisar otra vez.
+- Mientras el ⚠️ espera a la siguiente pasada, o a que salga otro aviso, solo está en memoria. Si Vigía se para, no
+  sale. Queda en el log, y el resultado que vale ya está guardado.
+- Recoger un ⚠️ añade un guardado a esa pasada. Con la base colgada, un 🔴 de la misma pasada puede tardar otros 10 s.
+
 ### Pendiente para "Encender"
 
 Los trabajos en el YAML y la conexión del vigilante al arranque.
 
 **Obligatorio para cerrarlo**, cada punto con su test:
 
-- (Paso "Base caída") Un `REPEATED_DIFFERENT` se registra y avisa. Nunca se trata como un éxito normal.
 - Si un trabajo no se puede comprobar durante un tiempo, aunque la sonda de la base vaya bien, tiene que avisar. Lo
   decide el propio vigilante del trabajo, en su hilo y sin señales cruzadas. Si no, sería un fallo silencioso.
 - Una fila bloqueada no puede acumular sesiones de PostgreSQL. Al guardar un check ya se ha reproducido; al leer y
@@ -181,6 +202,10 @@ Además, los errores de la base se registran con `DatabaseErrors.describe`: su m
 - Validar el id del trabajo antes de llegar a la base: longitud, formato, carácter NUL y Unicode mal
   formado.
 - Limitar la frecuencia por cliente y decidir cómo se purga `job_run`: `vigia_app` no puede borrar.
+- El límite de frecuencia tiene que cubrir también las repeticiones: repetir en rueda más de 100 contradicciones
+  volvería a avisar de cada una y llenaría el log.
+- Un fallo al guardar una ejecución se responde con un error genérico: el mensaje de la base puede llevar datos.
+- `REPEATED_DIFFERENT` solo se devuelve con el token de ese trabajo ya validado. Si no, revelaría que existe.
 - Un aviso atrasado no puede contar como el de hoy. Propuesta: aceptar solo un `run_id` emitido por
   `start` para ese trabajo, con caducidad.
 
