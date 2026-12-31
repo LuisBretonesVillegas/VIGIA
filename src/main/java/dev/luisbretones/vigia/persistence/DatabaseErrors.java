@@ -8,15 +8,20 @@ import java.sql.SQLException;
  */
 public final class DatabaseErrors {
 
+	// una cadena de causas puede tener un ciclo: sin tope no acabaría nunca
+	private static final int MAX_CAUSES = 50;
+
 	private DatabaseErrors() {
 	}
 
-	public static String describe(Exception error) {
+	public static String describe(Throwable error) {
 		String type = error.getClass().getSimpleName();
-		for (Throwable cause = error; cause != null; cause = cause.getCause()) {
+		Throwable cause = error;
+		for (int i = 0; i < MAX_CAUSES && cause != null; i++) {
 			if (cause instanceof SQLException sql) {
 				return type + " (SQLState " + sql.getSQLState() + ")";
 			}
+			cause = cause.getCause();
 		}
 		return type;
 	}

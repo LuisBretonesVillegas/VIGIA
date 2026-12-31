@@ -58,6 +58,9 @@ que el cambio de estado y se envía a Alertmanager con reintentos (patrón outbo
 Con el heartbeat, revisar `-XX:+ExitOnOutOfMemoryError`: es una opción de la JVM, no exige más código.
 Hasta entonces, si falta memoria, Vigía sigue vigilando.
 
+Con el outbox, resolver también esto: una alerta que Telegram rechaza siempre atasca las siguientes
+de ese check, porque se reintenta sin fin y ocupa el único envío de cada pasada.
+
 ## Después: v3, la app
 
 Panel, avisos propios y tickets leídos por un modelo local. **No forma parte de la v2.** No se
