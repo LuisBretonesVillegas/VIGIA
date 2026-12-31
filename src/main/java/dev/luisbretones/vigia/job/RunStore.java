@@ -9,5 +9,12 @@ public interface RunStore {
 
 	SaveResult save(String jobId, UUID runId, RunOutcome outcome);
 
+	/** El éxito más reciente de los no descartados. No mira el reloj. */
 	Optional<Instant> lastSuccess(String jobId);
+
+	/**
+	 * Descarta para siempre los éxitos recibidos más de 5 minutos después de now y
+	 * devuelve cuántos se descartan ahora.
+	 */
+	int discardFutureSuccesses(String jobId, Instant now);
 }

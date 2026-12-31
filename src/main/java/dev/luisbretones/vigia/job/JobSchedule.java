@@ -19,6 +19,8 @@ public final class JobSchedule {
 	private static final ZoneId MADRID = ZoneId.of("Europe/Madrid");
 	// de sobra para cualquier cron real, y evita analizar entradas enormes
 	private static final int MAX_LENGTH = 1000;
+	// una tolerancia enorme equivale a no alertar nunca
+	private static final Duration MAX_GRACE = Duration.ofDays(7);
 	// solo la sintaxis de cron; Spring admite además L, W, #, ?, nombres y macros.
 	// Dos cifras como mucho: un paso enorme desborda el contador de Spring
 	private static final String ITEM = "(\\d{1,2}|(\\*|\\d{1,2}-\\d{1,2})(/\\d{1,2})?)";
@@ -36,8 +38,8 @@ public final class JobSchedule {
 	}
 
 	public static JobSchedule parse(String cron, Duration grace) {
-		if (grace == null || grace.isNegative()) {
-			throw new IllegalArgumentException("La tolerancia es obligatoria y no puede ser negativa");
+		if (grace == null || grace.isNegative() || grace.compareTo(MAX_GRACE) > 0) {
+			throw new IllegalArgumentException("La tolerancia es obligatoria y debe estar entre 0 y 7 días");
 		}
 		if (cron == null || cron.length() > MAX_LENGTH) {
 			throw new IllegalArgumentException("El cron falta o es demasiado largo");

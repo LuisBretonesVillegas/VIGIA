@@ -11,14 +11,14 @@ Lo observable es su ausencia, y solo si se sabe cuándo debía haber terminado.
 
 | Campo | Ejemplo | Uso |
 |---|---|---|
-| `id` | `dump-documentos` | Identificador estable |
+| `id` | `dump-documentos` | Identificador estable: minúsculas, números y guiones; empieza por letra o número; 63 como mucho |
 | `schedule` | `0 2 * * *` | Cron, en Europe/Madrid |
-| `grace` | `PT2H` | Tolerancia tras la hora prevista |
+| `grace` | `PT2H` | Tolerancia tras la hora prevista, 7 días como mucho |
 | `max_runtime` | `PT1H` | Máximo entre `start` y el final |
 | `min_bytes` | `50MB` | Tamaño mínimo |
 | `anomaly` | `0.5` | Desviación máxima respecto a la mediana reciente (entrega 2.4) |
 
-Plazo = siguiente ejecución prevista tras el último éxito + `grace`.
+Plazo = siguiente ejecución prevista tras el último éxito + `grace`. Sin éxitos, ver el inicio de vigilancia.
 El cron se escribe con 5 campos; Vigía añade el de segundos que pide Spring.
 
 Límite conocido: el plazo cuenta desde la hora en que llega el éxito. Si una copia se atasca y acaba
@@ -57,22 +57,50 @@ Token por trabajo en `Authorization`. Solo red interna, con TLS.
 - Tabla de ejecuciones, en la que solo se añade, y tabla de estado por check.
 - Al arrancar se recalculan los plazos desde el último éxito guardado.
 
-### Pendiente para la 2.0b2
+### Inicio de vigilancia y éxitos futuros (2.0b2a)
 
-La 2.0b1 dejó la tabla `job_run` y el cálculo del plazo, sin usar todavía. La 2.0b2 añade los trabajos
-en el YAML, el vigilante, su estado y las alertas tras reiniciar.
+El plazo cuenta desde lo más reciente: el último éxito válido o el **inicio de vigilancia**, que es
+cuando Vigía vio el trabajo por primera vez. Está vencido si ya es la hora del plazo o más tarde.
+
+El inicio se guarda en `job_watch`, con una marca `retired`. Así se distinguen los dos casos:
+
+| Caso | Marca | Inicio de vigilancia |
+|---|---|---|
+| Reinicio: el trabajo sigue declarado | No está retirado | No se mueve, haya tenido éxitos o esté vencido |
+| Vigilado de nuevo: se quitó del YAML y ha vuelto | Está retirado | Pasa a ser la hora actual y se quita la marca |
+
+Aparte, un inicio que quedó en el futuro se corrige a la hora actual.
+
+**Falta de la 2.0b2b:** al arrancar, antes de comprobar nada, debe llamar a `retireMissing` con los ids
+del YAML. Sin esa llamada nada se marca como retirado, y un trabajo que vuelve parecería un reinicio.
+Vigía tiene que arrancar al menos una vez sin el trabajo: si se quita y se repone sin arrancar entre
+medias, cuenta como reinicio. Cambiar el `id` lo convierte en otro trabajo.
+
+Un éxito fechado más de 5 minutos en el futuro se descarta para siempre: se apunta en
+`job_run_discarded` y la ejecución original no se toca. Si solo se ignorase mientras es futuro, volvería
+a contar al llegar esa fecha. Si el reloj va atrasado, se pueden descartar éxitos buenos y dar una alerta
+falsa hasta el siguiente; se prefiere al silencio.
+
+Límite conocido, aceptado por Luis el 2026-12-31: el descarte se hace al comprobar el trabajo. Si llega un éxito futuro y Vigía no comprueba
+nada hasta después de esa fecha, ya no se distingue de uno bueno y puede retrasar la alerta hasta el plazo
+siguiente. Hace falta que el reloj se adelante y que Vigía esté parado todo ese tiempo.
+
+Si la base falla no hay respuesta, ni "en plazo" ni "vencido".
+
+### Pendiente para la 2.0b2b
+
+La 2.0b2a decide si un trabajo está vencido, sin usarse todavía. La 2.0b2b añade los trabajos en el YAML,
+el vigilante, su estado y las alertas tras reiniciar.
 
 **Obligatorio para cerrarla**, cada punto con su test:
 
-- Un éxito con fecha futura no puede callar una alerta. Pasa si el reloj se adelanta y luego se corrige.
-- `grace` tiene un máximo. Uno enorme equivale a no alertar nunca, o hace fallar el cálculo.
 - Un `REPEATED_DIFFERENT` se registra y avisa. Nunca se trata como un éxito normal.
+- Si al arrancar falta un trabajo que antes se vigilaba, Vigía manda un aviso por Telegram diciendo cuáles ha
+  dejado de vigilar. Nunca en silencio.
+- La llamada a `retireMissing` al arrancar, solo con el YAML ya validado entero y registrando a quién retira. Un
+  arranque con el YAML equivocado olvida los plazos vencidos. Por decidir: si cero trabajos es un error.
 
-Además:
-
-- Un trabajo que nunca ha tenido un éxito cuenta el plazo desde la primera vez que Vigía lo vio,
-  guardado en la base. Si contara desde cada arranque, reiniciar retrasaría la alerta sin fin.
-- Los errores de la base se registran con `DatabaseErrors.describe`: su mensaje puede llevar datos.
+Además, los errores de la base se registran con `DatabaseErrors.describe`: su mensaje puede llevar datos.
 
 ### Pendiente para la 2.1
 

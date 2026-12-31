@@ -1,6 +1,7 @@
 package dev.luisbretones.vigia.persistence;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -20,6 +21,9 @@ import dev.luisbretones.vigia.job.SaveResult;
  * Ejecuciones en la tabla job_run de PostgreSQL.
  */
 public final class JdbcRunStore implements RunStore {
+
+	// desajuste de reloj que se tolera antes de dar un éxito por futuro
+	private static final Duration MAX_AHEAD = Duration.ofMinutes(5);
 
 	private final JdbcTemplate jdbc;
 	private final Clock clock;
@@ -52,9 +56,22 @@ public final class JdbcRunStore implements RunStore {
 
 	@Override
 	public Optional<Instant> lastSuccess(String jobId) {
-		OffsetDateTime last = jdbc.queryForObject(
-				"SELECT max(received_at) FROM job_run WHERE job_id = ? AND outcome = 'SUCCESS'",
-				(row, n) -> row.getObject(1, OffsetDateTime.class), jobId);
+		OffsetDateTime last = jdbc.queryForObject("""
+				SELECT max(received_at) FROM job_run r
+				WHERE job_id = ? AND outcome = 'SUCCESS' AND NOT EXISTS (
+					SELECT 1 FROM job_run_discarded d WHERE d.job_id = r.job_id AND d.run_id = r.run_id)
+				""", (row, n) -> row.getObject(1, OffsetDateTime.class), jobId);
 		return Optional.ofNullable(last).map(OffsetDateTime::toInstant);
+	}
+
+	@Override
+	public int discardFutureSuccesses(String jobId, Instant now) {
+		OffsetDateTime at = OffsetDateTime.ofInstant(now.truncatedTo(ChronoUnit.MICROS), ZoneOffset.UTC);
+		return jdbc.update("""
+				INSERT INTO job_run_discarded (job_id, run_id, discarded_at)
+				SELECT job_id, run_id, ? FROM job_run
+				WHERE job_id = ? AND outcome = 'SUCCESS' AND received_at > ?
+				ON CONFLICT DO NOTHING
+				""", at, jobId, at.plus(MAX_AHEAD));
 	}
 }
