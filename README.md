@@ -161,7 +161,7 @@ A test that stays green when you break the code is not testing anything.
 
 The design and the decisions are mine. Since v2, Claude agents write the code and the
 tests: the tests come first, and every change gets a security review before it is
-committed.
+pushed.
 
 ## Roadmap (v2)
 
