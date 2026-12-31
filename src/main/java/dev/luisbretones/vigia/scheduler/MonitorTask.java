@@ -49,9 +49,15 @@ final class MonitorTask extends AlertingTask {
 
 		// el texto se prepara antes de cambiar el estado: si fallara después, la
 		// máquina ya habría cambiado y la alerta se perdería
-		String alertIfChanged = pendingWith(alertText(result));
-		if (machine.onResult(result.success()) != AlertEvent.NONE) {
-			changePending(alertIfChanged);
+		String alert = alertText(result);
+		String recovery = AlertText.singleLine(alert);
+		String alertIfDown = pendingWith(alert);
+		AlertEvent event = machine.onResult(result.success());
+		if (event == AlertEvent.RECOVERED) {
+			holdRecovery(recovery);
+			stableStatus = machine.status();
+		} else if (event == AlertEvent.WENT_DOWN) {
+			changePending(alertIfDown);
 			stableStatus = machine.status();
 		}
 		logSafely(() -> log.info("check '{}' -> {} ({} ms, {})", definition.name(), result.success() ? "OK" : "FALLO",

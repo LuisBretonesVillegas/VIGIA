@@ -57,7 +57,17 @@ Token por trabajo en `Authorization`. Solo red interna, con TLS.
 - Tabla de ejecuciones, en la que solo se añade, y tabla de estado por check.
 - Al arrancar se recalculan los plazos desde el último éxito guardado.
 
-### Inicio de vigilancia y éxitos futuros (2.0b2a)
+La 2.0 va en cuatro pasos y no se divide más. La conexión es el último, para que nunca haya una vigilancia a
+medias:
+
+| Paso | Contenido |
+|---|---|
+| Memoria de los checks | El estado de HTTP y ping sobrevive a un reinicio. Hecho |
+| Plazos y vigilante | Ejecuciones, plazos y vigilante de un trabajo. Hecho, sin conectar |
+| Base caída | El 🟢 de HTTP y ping espera a guardarse, aviso si la base cae con Vigía en marcha y aviso de `REPEATED_DIFFERENT` |
+| Encender | Trabajos en el YAML, `retireMissing`, aviso de los retirados y conexión al arranque. Cierra la 2.0 |
+
+### Inicio de vigilancia y éxitos futuros
 
 El plazo cuenta desde lo más reciente: el último éxito válido o el **inicio de vigilancia**, que es
 cuando Vigía vio el trabajo por primera vez. Está vencido si ya es la hora del plazo o más tarde.
@@ -71,7 +81,7 @@ El inicio se guarda en `job_watch`, con una marca `retired`. Así se distinguen 
 
 Aparte, un inicio que quedó en el futuro se corrige a la hora actual.
 
-**Falta de la 2.0b2b:** al arrancar, antes de comprobar nada, debe llamar a `retireMissing` con los ids
+**Falta para "Encender":** al arrancar, antes de comprobar nada, debe llamar a `retireMissing` con los ids
 del YAML. Sin esa llamada nada se marca como retirado, y un trabajo que vuelve parecería un reinicio.
 Vigía tiene que arrancar al menos una vez sin el trabajo: si se quita y se repone sin arrancar entre
 medias, cuenta como reinicio. Cambiar el `id` lo convierte en otro trabajo.
@@ -87,15 +97,7 @@ siguiente. Hace falta que el reloj se adelante y que Vigía esté parado todo es
 
 Si la base falla no hay respuesta, ni "en plazo" ni "vencido".
 
-### Vigilante de un trabajo (2.0b2b1)
-
-La 2.0b2b va en tres partes, y la conexión es la última para que nunca haya una vigilancia a medias:
-
-| Parte | Contenido |
-|---|---|
-| 2.0b2b1 | El vigilante: estado, alertas y reinicio. Hecho, sin conectar |
-| 2.0b2b2 | Aviso si la base cae con Vigía en marcha y aviso de `REPEATED_DIFFERENT` |
-| 2.0b2b3 | Trabajos en el YAML, `retireMissing`, aviso de los retirados y conexión al arranque |
+### Vigilante de un trabajo
 
 Decidido por Luis el 2026-12-31:
 
@@ -105,7 +107,8 @@ Decidido por Luis el 2026-12-31:
 - **Un 🟢 espera a estar guardado.** Si saliera sin guardar y Vigía se reiniciase, la base seguiría en DOWN y la
   caída siguiente no avisaría. Un 🔴 sale siempre y nunca lo retiene un 🟢 en espera.
 - **Retirar un trabajo limpia su estado** en la misma sentencia: si vuelve, empieza sin DOWN ni alertas viejas.
-- Si la base no responde al leer, el estado no cambia y no hay alerta. Hasta la 2.0b2b2 solo queda en el log.
+- Si la base no responde al leer, el estado no cambia y no hay alerta. Hasta que esté el aviso de base caída, solo
+  queda en el log.
 
 Límites conocidos:
 
@@ -115,30 +118,28 @@ Límites conocidos:
 - Si se cae y se recupera con un éxito que ya no está en plazo cuando Vigía lo mira, sigue siendo el mismo
   incidente: no hay segunda alerta.
 
-### Pendiente para la 2.0b2b
+### Recuperación sin guardar en los checks HTTP y ping
 
-La 2.0b2a decide si un trabajo está vencido, sin usarse todavía. La 2.0b2b añade los trabajos en el YAML,
-el vigilante, su estado y las alertas tras reiniciar.
+Igual que en los trabajos: el 🟢 espera a estar guardado y un 🔴 nunca espera. Si saliera sin guardar y Vigía se
+reiniciase, la base seguiría en DOWN y la caída siguiente no avisaría. Los límites son los mismos que los del
+vigilante de un trabajo cuando no se puede guardar.
 
-**Obligatorio para cerrarla**, cada punto con su test:
+Con la base caída, estos 🟢 se retrasan hasta que vuelva. Si tampoco se guardó el 🔴 y Vigía se reinicia, ese 🟢 no
+sale nunca: se prefiere a perder el aviso de una caída.
 
-- Un `REPEATED_DIFFERENT` se registra y avisa. Nunca se trata como un éxito normal.
+### Pendiente para "Encender"
+
+Los trabajos en el YAML y la conexión del vigilante al arranque.
+
+**Obligatorio para cerrarlo**, cada punto con su test:
+
+- (Paso "Base caída") Un `REPEATED_DIFFERENT` se registra y avisa. Nunca se trata como un éxito normal.
 - Si al arrancar falta un trabajo que antes se vigilaba, Vigía manda un aviso por Telegram diciendo cuáles ha
   dejado de vigilar. Nunca en silencio.
 - La llamada a `retireMissing` al arrancar, solo con el YAML ya validado entero y registrando a quién retira. Un
   arranque con el YAML equivocado olvida los plazos vencidos. Por decidir: si cero trabajos es un error.
 
 Además, los errores de la base se registran con `DatabaseErrors.describe`: su mensaje puede llevar datos.
-
-### Obligatorio antes de instalar la 2.0
-
-**Recuperación sin guardar en los checks HTTP y ping.** Si falla el guardado de una recuperación, el 🟢 sale
-igual. Si Vigía se reinicia antes de lograr guardarla, la base sigue en DOWN y la caída siguiente no avisa.
-Comprobado el 2026-12-31; el fallo ya estaba antes de la 2.0b2b.
-
-Arreglo: que el 🟢 espere a estar guardado, sin retener nunca un 🔴. Hay que cambiar el test
-`unaAlertaYaEnviadaNoSeRepiteEnLaSiguienteAunqueNoSeGuardara`, que hoy exige lo contrario. Luis lo autorizó el
-2026-12-31, viendo antes el cambio.
 
 ### Pendiente para la 2.1
 

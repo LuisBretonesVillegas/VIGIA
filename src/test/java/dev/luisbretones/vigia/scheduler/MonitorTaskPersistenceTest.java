@@ -171,6 +171,9 @@ class MonitorTaskPersistenceTest {
 		store.failing = true;
 		run(task, FALLO);
 		run(task, OK);
+		assertThat(notifier.delivered).hasSize(1);
+		store.failing = false;
+		run(task, OK);
 
 		assertThat(notifier.delivered).hasSize(2);
 		assertThat(notifier.delivered.get(1)).contains("recuperado").doesNotContain("DOWN");
