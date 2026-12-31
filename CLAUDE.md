@@ -256,6 +256,8 @@ Si crees que una de estas está justificada, **para y pregúntame**. No la apliq
   - Solo con la suite en verde. Nada a medias ni que no compile.
   - El test va en el mismo commit que el código que prueba.
   - Revisa el diff antes: sin secretos, sin restos de depuración y sin cambios ajenos.
+- Mensajes de commit en inglés y sin firma de Claude (`Co-Authored-By`). La autoría se explica
+  en el README.
 - **Push solo cuando Luis lo diga.** Que haya commits pendientes no es permiso para subirlos.
 - No hagas `git add .` — añade archivos explícitamente.
 - No reescribas historia (`rebase`, `--force`, `reset --hard`) sin que te lo pida.

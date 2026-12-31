@@ -157,6 +157,12 @@ A test that stays green when you break the code is not testing anything.
   recent JDKs; Spotless with the Eclipse formatter embeds its own compiler and
   doesn't care.
 
+## How this is built
+
+The design and the decisions are mine. Since v2, Claude agents write the code and the
+tests: the tests come first, and every change gets a security review before it is
+committed.
+
 ## Roadmap (v2)
 
 - Checks for nightly jobs: vzdump, rsync, Hyper Backup, PostgreSQL dumps
