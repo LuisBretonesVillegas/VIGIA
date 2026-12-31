@@ -13,12 +13,20 @@ archivos. Pásale a cada uno el plan aprobado: no ven esta conversación.
 Si solo cambia documentación (`README.md`, `docs/`), no lances agentes. `CLAUDE.md`, `.claude/`,
 `deploy/`, el pom y la configuración no cuentan como documentación.
 
+Los fallos que aparezcan se arreglan dentro del paso o se apuntan en `docs/diseno-v2.md`, **sin crear
+pasos nuevos**. Lo grave (punto 5) y un BLOQUEA de `seguridad` se arreglan siempre, no se apuntan.
+
 1. **Situación.** Lee `CLAUDE.md` y `docs/diseno-v2.md`. Comprueba que `git status` está limpio,
    que la entrega anterior está cerrada y que la suite pasa. Si algo no cuadra, para y dilo.
-2. **Plan, en español sencillo.** Si la entrega es grande, divídela en partes pequeñas y haz solo
-   la primera. Incluye: qué problema resuelve, archivos que cambian, dependencias nuevas,
-   qué queda fuera, qué puede salir mal y cómo se deshace. Añade la **lista de tests**: qué debe
-   pasar y qué no debe poder pasar.
+2. **Plan, en español sencillo.** La entrega se divide **una sola vez, al empezarla, en 4 pasos como
+   mucho**. Enséñale a Luis la lista completa. Cada paso lleva un nombre corto en español, sin
+   códigos. Con su visto bueno, apunta la lista en `docs/diseno-v2.md`; si ya está apuntada, no
+   dividas otra vez: sigue con el primer paso sin cerrar.
+   Un paso **no se divide**: si es grande, se hace en varios commits, y cada uno pasa por los puntos
+   3 a 9. Si no es seguro hacerlo así, para y explícaselo a Luis.
+   Haz el plan del paso que toca. Incluye: qué problema resuelve, archivos que cambian, dependencias
+   nuevas, qué queda fuera, qué puede salir mal y cómo se deshace. Añade la **lista de tests**: qué
+   debe pasar y qué no debe poder pasar.
    **PARA aquí y espera el visto bueno de Luis. No escribas nada antes.**
 3. **`probador`** escribe los tests. Comprueba tú que fallan por el motivo esperado. Después,
    `git add src/test` para fijarlos.
