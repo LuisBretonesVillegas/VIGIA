@@ -34,7 +34,7 @@ class MigrationTest {
 		database = TestPostgres.emptyDatabase();
 		int executed = database.migrate();
 
-		assertThat(executed).as("migraciones aplicadas en una base vacía").isEqualTo(1);
+		assertThat(executed).as("migraciones aplicadas en una base vacía").isEqualTo(2);
 		assertThat(database.hasTable("check_state")).isTrue();
 	}
 
