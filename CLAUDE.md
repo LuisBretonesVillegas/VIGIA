@@ -62,8 +62,9 @@ Diseño completo en `docs/diseno-v2.md`. Cada entrega se construye con `/entrega
 - `rompedor` da una vuelta. Da otra solo si encontró algo grave: alerta perdida, repetida o falsa,
   vigilancia parada, datos corruptos o fuga de un secreto. Si tras la segunda sigue roto, para y
   explícalo. Lo no grave se corrige con su test, sin otra vuelta.
-- `seguridad` revisa siempre que cambie algo más que documentación, y otra vez si después de su
-  revisión cambia algo más que documentación.
+- `seguridad` revisa antes del commit siempre que cambie algo más que documentación, y otra vez si
+  después de su revisión cambia algo más que documentación. Con un BLOQUEA no hay commit, tampoco
+  fuera de `/entrega`: se arregla y se revisa otra vez.
 
 ## Regla de la explicación
 
@@ -172,6 +173,7 @@ Si el plan tiene decisiones ambiguas, pregúntame **antes** de implementar, no d
 Ver la sección **Fase adversarial** más abajo. No te la saltes.
 
 ### 7. Revisión
+Los cambios que solo tocan documentación (`README.md`, `docs/`) no la necesitan. Para el resto:
 Lanza `/code-review`, o un subagente en contexto limpio que solo vea el diff y el plan.
 Instrucción para el revisor: **reporta huecos de corrección o requisitos incumplidos, no
 preferencias de estilo.**
