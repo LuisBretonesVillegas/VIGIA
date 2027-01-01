@@ -41,6 +41,7 @@ final class JobTask extends AlertingTask {
 	// los dos, bajo el cerrojo de la tarea: los toca también quien recibe
 	private final SequencedSet<UUID> reportedRuns = new LinkedHashSet<>();
 	private String contradictions;
+	private boolean lastReadSucceeded;
 
 	JobTask(JobDefinition job, JobDeadlineCheck check, JobState saved, AlertNotifier notifier, JobStateStore store) {
 		super(job.id(), notifier, saved.pendingAlert());
@@ -76,8 +77,14 @@ final class JobTask extends AlertingTask {
 		return true;
 	}
 
+	/** Si en la última pasada se pudo leer el trabajo. */
+	boolean lastReadSucceeded() {
+		return lastReadSucceeded;
+	}
+
 	@Override
 	void examine() {
+		lastReadSucceeded = false;
 		// antes de leer: la lectura puede fallar o Vigía pararse a la mitad. Se guarda
 		// fuera del cerrojo para no frenar a quien recibe
 		if (collectContradictions()) {
@@ -86,6 +93,7 @@ final class JobTask extends AlertingTask {
 		JobReading reading;
 		try {
 			reading = check.read(job);
+			lastReadSucceeded = true;
 		} catch (DataAccessException e) {
 			// sin respuesta de la base no hay veredicto: nada cambia
 			logSafely(

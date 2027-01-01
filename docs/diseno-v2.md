@@ -63,9 +63,9 @@ medias:
 | Paso | Contenido |
 |---|---|
 | Memoria de los checks | El estado de HTTP y ping sobrevive a un reinicio. Hecho |
-| Plazos y vigilante | Ejecuciones, plazos y vigilante de un trabajo. Hecho, sin conectar |
+| Plazos y vigilante | Ejecuciones, plazos y vigilante de un trabajo. Hecho |
 | Base caída | El 🟢 de HTTP y ping espera a guardarse, aviso si la base cae con Vigía en marcha y aviso de `REPEATED_DIFFERENT`. Hecho |
-| Encender | Trabajos en el YAML, `retireMissing`, aviso de los retirados y conexión al arranque. Cierra la 2.0 |
+| Encender | Trabajos en el YAML, `retireMissing`, aviso de los retirados y de los que no se pueden comprobar, y conexión al arranque. Hecho: cierra la 2.0 en el código |
 
 ### Inicio de vigilancia y éxitos futuros
 
@@ -106,8 +106,8 @@ Decidido por Luis el 2026-12-31:
 - **Un 🟢 espera a estar guardado.** Si saliera sin guardar y Vigía se reiniciase, la base seguiría en DOWN y la
   caída siguiente no avisaría. Un 🔴 sale siempre y nunca lo retiene un 🟢 en espera.
 - **Retirar un trabajo limpia su estado** en la misma sentencia: si vuelve, empieza sin DOWN ni alertas viejas.
-- Si la base no responde al leer, el estado no cambia y no hay alerta del trabajo. Antes de "Encender" hay que cubrir
-  el caso en que falle solo esa lectura: está en sus pendientes.
+- Si la base no responde al leer, el estado no cambia y no hay alerta del trabajo. Si dura, avisa la pasada (ver "Trabajos
+  conectados y trabajos que no se pueden comprobar").
 
 Límites conocidos:
 
@@ -128,7 +128,7 @@ sale nunca: se prefiere a perder el aviso de una caída.
 
 ### Aviso de base caída
 
-Decidido el 2026-12-31 por Claude con permiso de Luis, pendiente de que lo revise.
+Decidido el 2026-12-31 por Claude con permiso de Luis. Revisado y aceptado por Luis ese mismo día.
 
 Cada 30 s, una sonda actualiza la hora en `database_probe`, una tabla suya de una
 sola fila. Escribe en vez de leer, porque una base puede responder y no dejar guardar. Si no cambia exactamente
@@ -136,8 +136,7 @@ una fila, es un fallo.
 
 - **Decide solo la sonda.** Tres fallos seguidos dan un 🔴 y el primer acierto, el 🟢. Antes contaban también los
   fallos al guardar los checks, y las dos señales se contradecían: salían avisos falsos o repetidos.
-- **Va en su propio hilo**, así que una base colgada no quita sitio a los checks. Por eso hay tres conexiones: una
-  por hilo.
+- **Va en su propio hilo**, así que una base colgada no quita sitio a los checks. Cada hilo tiene su conexión.
 - **Permisos mínimos:** `vigia_app` solo puede actualizar esa hora. No puede leer la tabla, ni añadir ni borrar filas.
 - **Límite de 5 s por sonda**, menor que el del socket (10 s). Así PostgreSQL cancela la sentencia. Si solo se cierra
   el socket, una fila bloqueada deja una sesión ocupada en cada pasada hasta agotar las conexiones de la base.
@@ -169,7 +168,7 @@ agotar las conexiones, y Vigía no podía reconectar al reiniciar.
 
 ### Resultados contradictorios
 
-Decidido el 2026-12-31 por Claude con permiso de Luis, pendiente de que lo revise.
+Decidido el 2026-12-31 por Claude con permiso de Luis. Revisado y aceptado por Luis ese mismo día.
 
 Si una ejecución (`run_id`) llega dos veces con resultados distintos, vale el primero. Un fallo seguido de un éxito no
 mueve el plazo ni recupera el trabajo. La contradicción queda en el log y sale un ⚠️ por Telegram.
@@ -235,19 +234,60 @@ Un arranque con el YAML equivocado retira trabajos de verdad: el ⚠️ es la se
 Aprobado por Luis el 2026-12-31. Decidido por Claude el 2027-01-01, pendiente de que Luis lo revise: el tope de 20 y el
 texto "ya se vigila otra vez".
 
-### Pendiente para "Encender"
+### Trabajos conectados y trabajos que no se pueden comprobar
 
-Los trabajos en el YAML y la conexión del vigilante al arranque.
+Todos los trabajos comparten un hilo, distinto del de los checks y del de la sonda. Cada minuto, una pasada los comprueba
+de uno en uno. El pool tiene cuatro conexiones, una por hilo.
 
-**Obligatorio para cerrarlo**, cada punto con su test:
+Si un trabajo pasa **más de 15 minutos** sin una lectura buena, sale un ⚠️, aunque la sonda de la base vaya bien.
 
-- Si un trabajo no se puede comprobar durante un tiempo, aunque la sonda de la base vaya bien, tiene que avisar. Lo
-  decide el propio vigilante del trabajo, en su hilo y sin señales cruzadas. Si no, sería un fallo silencioso.
+- **Decide la pasada, al terminar**, con una sola señal: cuándo se leyó bien cada trabajo por última vez. Así una base
+  caída da un aviso para todos y no uno por trabajo.
+- **Se mide tiempo transcurrido**, no la hora del sistema: un salto del reloj no lo adelanta ni lo retrasa. Si nunca se
+  leyó, cuenta desde el arranque.
+- El ⚠️ nombra solo los que se suman, 20 como mucho, y dice siempre cuántos son. El 🟢 sale cuando no queda ninguno.
 
-Además, los errores de la base se registran con `DatabaseErrors.describe`: su mensaje puede llevar datos.
+**Opción `--vigia.jobs-without-api=true`:** quita el bloqueo de arranque con trabajos, solo para pruebas. Desactivada por
+defecto, solo la activa el valor `true` y deja una línea en el log en cada arranque. **Se quita en la 2.1.**
+
+Límites conocidos:
+
+- Si la base cae a mitad de una pasada, los trabajos ya leídos vencen una pasada después: pueden salir dos ⚠️.
+- Con la base colgada, cada trabajo puede esperar varios segundos y la pasada se alarga. También con Telegram colgado:
+  10 s por cada trabajo con un aviso pendiente. Con muchos trabajos, los avisos salen más tarde, pero no se pierden.
+- El aviso vive en memoria. Tras un reinicio se cuentan otra vez los 15 minutos: puede repetirse el ⚠️ o faltar su 🟢.
+
+Aprobado por Luis el 2026-12-31. Decidido por Claude el 2027-01-01, pendiente de que Luis lo revise: los textos, callar
+las recuperaciones parciales y que solo `true` active la opción.
+
+### Antes de instalar la 2.0
+
+1. **Validar el `checks.yml` real con el jar nuevo**, sin tocar la base ni Telegram. El puerto 1 no lo usa nadie:
+
+   ```bash
+   timeout 20 env -u VIGIA_TG_TOKEN -u VIGIA_TG_CHAT java -jar vigia-nuevo.jar \
+     --vigia.config=/opt/vigia/checks.yml --spring.datasource.url=jdbc:postgresql://127.0.0.1:1/validar
+   ```
+
+   Si llega a "base de datos no disponible", el archivo vale. Si no, sale el error con su motivo. La 2.0 es más estricta
+   que la v1: rechaza claves desconocidas en la raíz y claves repetidas. No debe tener trabajos todavía.
+2. **Copia del jar y del `checks.yml`:** `cp -p /opt/vigia/vigia.jar /opt/vigia/vigia-anterior.jar`, y lo mismo con el YAML.
+3. **Base de datos.** Si aún no existe, prepararla como dice `deploy/env.example`. Si existe, parar Vigía y copiarla:
+   `(umask 077; sudo -u postgres pg_dump -Fc vigia > vigia-antes.dump) && pg_restore -f /dev/null vigia-antes.dump`.
+   Lo segundo la recorre entera, así que una copia cortada da error. Después, `echo $?` tiene que dar 0. Estos dos
+   comandos no se han probado aquí: no hay cliente de PostgreSQL en el equipo de desarrollo.
+4. **Instalar:** cambiar el jar y `systemctl restart vigia`.
+5. **Qué mirar tras arrancar:** `systemctl status vigia` en marcha, `journalctl -u vigia -n 50` con "Vigía en marcha", el
+   número de checks esperado y "0 trabajos", sin `ERROR`. A los 10 minutos, que siga igual y que `NRestarts` sea 0 en
+   `systemctl show vigia -p NRestarts`. Si se puede, parar un servicio de prueba y ver su 🔴 y su 🟢.
+
+**Volver atrás:** parar Vigía, reponer `vigia-anterior.jar` y el YAML, y arrancar. La base no se toca: una versión con
+base arranca sobre la V6, y la v1 no usa base. La copia solo hace falta si se dañan los datos.
 
 ### Pendiente para la 2.1
 
+- Conectar `RunReceiver`, que recibe las ejecuciones, con la API. Al hacerlo, quitar el bloqueo de arranque con trabajos
+  y la opción `jobs-without-api`.
 - Validar el id del trabajo antes de llegar a la base: longitud, formato, carácter NUL y Unicode mal
   formado.
 - Limitar la frecuencia por cliente y decidir cómo se purga `job_run`: `vigia_app` no puede borrar.

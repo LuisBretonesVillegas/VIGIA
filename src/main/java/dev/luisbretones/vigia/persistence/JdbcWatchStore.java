@@ -14,6 +14,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 
+import dev.luisbretones.vigia.job.JobDefinition;
 import dev.luisbretones.vigia.job.JobWatchStore;
 import dev.luisbretones.vigia.job.Retirement;
 import dev.luisbretones.vigia.job.RetirementStore;
@@ -74,7 +75,9 @@ public final class JdbcWatchStore implements JobWatchStore, RetirementStore {
 				statement -> statement.setArray(1,
 						statement.getConnection().createArrayOf("text", declaredIds.toArray())),
 				(row, n) -> row.getString(1));
-		retired.forEach(jobId -> log.warn("trabajo retirado, ya no está en el checks.yml: {}", jobId));
+		// de la base puede venir cualquier texto: solo un id válido llega al log
+		retired.forEach(jobId -> log.warn("trabajo retirado, ya no está en el checks.yml: {}",
+				JobDefinition.isValidId(jobId) ? jobId : "(id no válido)"));
 	}
 
 	@Override

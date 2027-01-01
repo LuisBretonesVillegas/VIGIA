@@ -24,8 +24,13 @@ import dev.luisbretones.vigia.alert.TelegramNotifier;
 import dev.luisbretones.vigia.config.CheckDefinition;
 import dev.luisbretones.vigia.config.ChecksConfigLoader;
 import dev.luisbretones.vigia.config.VigiaConfig;
+import dev.luisbretones.vigia.job.JobDeadlineCheck;
 import dev.luisbretones.vigia.job.JobDefinition;
+import dev.luisbretones.vigia.job.JobState;
+import dev.luisbretones.vigia.job.JobStateStore;
 import dev.luisbretones.vigia.persistence.JdbcDatabaseProbe;
+import dev.luisbretones.vigia.persistence.JdbcJobStateStore;
+import dev.luisbretones.vigia.persistence.JdbcRunStore;
 import dev.luisbretones.vigia.persistence.JdbcStateStore;
 import dev.luisbretones.vigia.persistence.JdbcWatchStore;
 import dev.luisbretones.vigia.scheduler.CheckFactory;
@@ -61,7 +66,12 @@ class VigiaRunner implements ApplicationRunner, DisposableBean {
 					"falta la propiedad vigia.config (ruta al checks.yml). Ejemplo: --vigia.config=/opt/vigia/checks.yml");
 		}
 		VigiaConfig config = ChecksConfigLoader.load(Path.of(configPath));
-		if (!config.jobs().isEmpty()) {
+		// se compara el texto: solo "true" quita el bloqueo
+		boolean jobsWithoutApi = "true".equals(environment.getProperty("vigia.jobs-without-api"));
+		if (jobsWithoutApi) {
+			log.warn("jobs-without-api activada: los trabajos no pueden avisar de que han terminado bien y darán 🔴"
+					+ " al vencer su plazo. Es solo para pruebas y se quita en la 2.1");
+		} else if (!config.jobs().isEmpty()) {
 			throw new IllegalStateException("hay trabajos declarados y hasta la API de la 2.1 no pueden avisar de sus"
 					+ " ejecuciones: todos darían falsa alarma. Quita la sección 'jobs' del checks.yml");
 		}
@@ -73,16 +83,21 @@ class VigiaRunner implements ApplicationRunner, DisposableBean {
 		AlertNotifier notifier = buildNotifier();
 		StateStore store = new JdbcStateStore(dataSource);
 		JdbcWatchStore watchStore = new JdbcWatchStore(dataSource);
+		JobStateStore jobStateStore = new JdbcJobStateStore(dataSource);
 		List<String> jobIds = config.jobs().stream().map(JobDefinition::id).toList();
 		Map<String, SavedState> saved = new HashMap<>();
+		Map<String, JobState> savedJobs = new HashMap<>();
 		new DatabaseWaiter(notifier, Clock.systemUTC(), Thread::sleep).await(() -> {
 			flyway.migrate();
 			store.resetMissing(names);
 			saved.putAll(store.loadAll());
 			watchStore.retireMissing(jobIds);
+			// después de retirar: así no se carga el estado viejo de un retirado
+			savedJobs.putAll(jobStateStore.loadAll());
 		});
-		startScheduler(notifier, store, definitions, saved, watchStore);
-		log.info("Vigía en marcha: {} checks cargados desde {}", definitions.size(), configPath);
+		startScheduler(notifier, store, config, saved, watchStore, jobStateStore, savedJobs);
+		log.info("Vigía en marcha: {} checks y {} trabajos cargados desde {}", definitions.size(), jobIds.size(),
+				configPath);
 	}
 
 	/**
@@ -97,18 +112,22 @@ class VigiaRunner implements ApplicationRunner, DisposableBean {
 		}
 	}
 
-	private synchronized void startScheduler(AlertNotifier notifier, StateStore store,
-			List<CheckDefinition> definitions, Map<String, SavedState> saved, JdbcWatchStore watchStore) {
+	private synchronized void startScheduler(AlertNotifier notifier, StateStore store, VigiaConfig config,
+			Map<String, SavedState> saved, JdbcWatchStore watchStore, JobStateStore jobStateStore,
+			Map<String, JobState> savedJobs) {
 		// destroy() llega desde otro hilo, quizá mientras se esperaba a la base
 		if (stopped) {
 			throw new IllegalStateException("Vigía se ha parado antes de empezar a vigilar");
 		}
 		scheduler = new CheckScheduler(notifier, store, Executors.newScheduledThreadPool(2));
-		scheduler.start(definitions, saved);
+		scheduler.start(config.checks(), saved);
 		// en un hilo propio: una base colgada no frena los checks, ni al revés
 		scheduler.watchDatabase(new JdbcDatabaseProbe(dataSource), Executors.newSingleThreadScheduledExecutor());
 		jobScheduler = new JobScheduler(notifier, Executors.newSingleThreadScheduledExecutor());
 		jobScheduler.start(watchStore);
+		Clock clock = Clock.systemUTC();
+		jobScheduler.watch(config.jobs(), new JobDeadlineCheck(new JdbcRunStore(dataSource, clock), watchStore, clock),
+				jobStateStore, savedJobs);
 	}
 
 	@Override
