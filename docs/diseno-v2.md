@@ -190,6 +190,28 @@ Límites conocidos:
   sale. Queda en el log, y el resultado que vale ya está guardado.
 - Recoger un ⚠️ añade un guardado a esa pasada. Con la base colgada, un 🔴 de la misma pasada puede tardar otros 10 s.
 
+### Trabajos en el YAML
+
+La sección `jobs` del `checks.yml` es opcional. Cada trabajo lleva `id`, `schedule` y `grace`, los tres entre comillas
+si YAML pudiera tomarlos por otra cosa (`010` u `on`). Hay una plantilla en `checks.example.yml`.
+
+- Sin sección o con `jobs: []` no hay trabajos. `jobs:` sin valor es un error, para no confundirlo con un olvido.
+- En la raíz solo valen `checks` y `jobs`, y en un trabajo solo sus tres claves. Otra clave es un error: un `grase` mal
+  escrito pasaría desapercibido.
+- Una clave repetida es un error en cualquier nivel. Antes ganaba la última en silencio.
+- Hasta la API de la 2.1, Vigía no arranca si hay trabajos: nadie podría avisar de sus ejecuciones y todos darían
+  falsa alarma.
+
+Aprobado por Luis el 2026-12-31. Decidido por Claude el 2026-12-31 y el 2027-01-01, pendiente de que Luis lo revise:
+
+- `jobs` dentro de un check es un error: con la sangría de más, los trabajos se perderían sin aviso.
+- `<<` no se admite en la raíz ni en un trabajo, porque podía tapar unos trabajos con otros. En un check, sí.
+- Un nombre de check escrito como lista (`name: [web]`) deja de valer.
+- Los errores salen recortados y sin caracteres invisibles, y un id no válido nunca se copia.
+
+**Límite conocido:** las demás claves extra de un check se ignoran, como en la v1. Un `Jobs:` o `trabajos:` mal escrito
+y además con sangría de más no da error.
+
 ### Pendiente para "Encender"
 
 Los trabajos en el YAML y la conexión del vigilante al arranque.

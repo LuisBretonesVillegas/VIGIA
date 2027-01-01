@@ -23,6 +23,7 @@ import dev.luisbretones.vigia.alert.LogNotifier;
 import dev.luisbretones.vigia.alert.TelegramNotifier;
 import dev.luisbretones.vigia.config.CheckDefinition;
 import dev.luisbretones.vigia.config.ChecksConfigLoader;
+import dev.luisbretones.vigia.config.VigiaConfig;
 import dev.luisbretones.vigia.persistence.JdbcDatabaseProbe;
 import dev.luisbretones.vigia.persistence.JdbcStateStore;
 import dev.luisbretones.vigia.scheduler.CheckFactory;
@@ -55,7 +56,12 @@ class VigiaRunner implements ApplicationRunner, DisposableBean {
 			throw new IllegalStateException(
 					"falta la propiedad vigia.config (ruta al checks.yml). Ejemplo: --vigia.config=/opt/vigia/checks.yml");
 		}
-		List<CheckDefinition> definitions = ChecksConfigLoader.load(Path.of(configPath));
+		VigiaConfig config = ChecksConfigLoader.load(Path.of(configPath));
+		if (!config.jobs().isEmpty()) {
+			throw new IllegalStateException("hay trabajos declarados y hasta la API de la 2.1 no pueden avisar de sus"
+					+ " ejecuciones: todos darían falsa alarma. Quita la sección 'jobs' del checks.yml");
+		}
+		List<CheckDefinition> definitions = config.checks();
 		// lo que esperar a la base no arregla debe fallar antes de esperarla
 		definitions.forEach(CheckFactory::create);
 		rejectCredentialsInDatabaseUrl();

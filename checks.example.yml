@@ -11,3 +11,10 @@ checks:
     target: 192.168.1.1
     interval_seconds: 60
     failures_before_alert: 3
+
+# Trabajos programados (copias de seguridad, volcados...). Plantilla comentada:
+# hasta la API de la 2.1, Vigía no arranca si hay trabajos declarados.
+#jobs:
+#  - id: dump-documentos
+#    schedule: "0 2 * * *"
+#    grace: PT2H

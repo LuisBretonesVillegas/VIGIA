@@ -38,7 +38,7 @@ class ChecksConfigLoaderTest {
 				    failures_before_alert: 2
 				""");
 
-		List<CheckDefinition> definitions = ChecksConfigLoader.load(file);
+		List<CheckDefinition> definitions = ChecksConfigLoader.load(file).checks();
 
 		assertThat(definitions).hasSize(2);
 		assertThat(definitions.get(0))
