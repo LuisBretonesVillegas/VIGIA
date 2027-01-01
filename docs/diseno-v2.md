@@ -55,7 +55,7 @@ No se divide más. Cada commit lleva tests primero, suite completa y `seguridad`
 | Paso | Commits | Estado |
 |---|---|---|
 | Sacar la clave | 1. Modo `--vigia.migrate` y migración V7. 2. Vigía valida la versión sin `vigia_owner`; unidad y `env.example` | Hecho |
-| El fallo avisa | 3. Un `fail` da 🔴 en la pasada siguiente | Pendiente |
+| El fallo avisa | 3. Un `fail` da 🔴 en la pasada siguiente | Hecho |
 | Abrir la puerta | 4. Tokens en el YAML. 5. Servidor TLS, contrato y límites, sin conectar. 6. Conectarlo y quitar el bloqueo | Pendiente |
 | Volcados | 7. Script común de aviso y volcados de PostgreSQL y MariaDB. 8. Guía y cierre | Pendiente |
 
@@ -154,6 +154,9 @@ Límites conocidos:
 - Un equipo de la red puede saturar la API. Causa falsos 🔴, nunca un silencio, y no frena los checks.
 - Un aviso reintentado justo después de la siguiente hora prevista cuenta como el de esa hora.
 - Si el certificado caduca, los trabajos no pueden avisar y sale 🔴.
+- **A decidir en el commit 5:** manda la hora de llegada. Si una ejecución acaba bien y recibe un 503, la siguiente falla y se
+  guarda, y después entra el reintento de la primera, ese éxito viejo tapa el `fail`. Hacen falta dos ejecuciones en 15
+  minutos. Se acepta como límite o se ordena por `finished_at`.
 
 ### Conectar (commit 6)
 
@@ -213,8 +216,15 @@ Hasta ahora un `fail` se guardaba y el 🔴 esperaba al plazo.
   si falla la lectura o si Vigía se reinicia.
 - Un `fail` con fecha de más de 5 minutos en el futuro cuenta en la pasada que lo ve y después se descarta: si no, ningún
   éxito sería posterior y el trabajo no se recuperaría nunca.
+  Ese descarte es la última consulta de la pasada: si algo falla antes, la siguiente vuelve a ver el `fail`.
+- El texto dice la hora del `fail` y no la del plazo, aunque los dos se vean a la vez.
 
-Límite conocido: si un `fail` y un éxito llegan entre dos pasadas, no hay 🔴. Lo último que se sabe es que terminó bien.
+Límites conocidos:
+
+- Con un reloj adelantado más de 5 minutos, un `fail` puede descartarse sin dar 🔴: si Vigía se para entre descartarlo y guardar
+  el estado, si se pierde la respuesta de la base al descartar, o si llega a mitad de la pasada. Queda el 🔴 del plazo.
+- Quien tenga el token de un trabajo puede alternar `fail` y éxito y causar un aviso por minuto, solo de ese trabajo.
+- Si un `fail` y un éxito llegan entre dos pasadas, no hay 🔴. Lo último que se sabe es que terminó bien.
 
 ## Persistencia (entrega 2.0)
 

@@ -254,6 +254,76 @@ class JdbcRunStoreTest {
 		}
 	}
 
+	@Test
+	void sinFallosNoHayUltimoFallo() {
+		assertThat(store.lastFailure("dump")).isEmpty();
+
+		store.save("dump", RUN, RunOutcome.SUCCESS);
+
+		assertThat(store.lastFailure("dump")).isEmpty();
+	}
+
+	@Test
+	void elUltimoFalloEsElMasRecienteYNoCuentaExitosNiOtrosTrabajos() {
+		Instant newest = INICIO.plus(Duration.ofDays(2));
+		storeAt(newest).save("dump", new UUID(0, 10), RunOutcome.FAIL);
+		storeAt(INICIO).save("dump", new UUID(0, 30), RunOutcome.FAIL);
+		storeAt(newest.plus(Duration.ofDays(1))).save("dump", new UUID(0, 20), RunOutcome.SUCCESS);
+		storeAt(newest.plus(Duration.ofDays(2))).save("vzdump", new UUID(0, 40), RunOutcome.FAIL);
+
+		assertThat(store.lastFailure("dump")).contains(newest);
+	}
+
+	@Test
+	void unFalloDescartadoNoCuentaYVuelveElAnterior() {
+		storeAt(INICIO).save("dump", RUN, RunOutcome.FAIL);
+		storeAt(INICIO.plus(Duration.ofDays(30))).save("dump", OTRO_RUN, RunOutcome.FAIL);
+
+		assertThat(store.discardFutureFailures("dump", INICIO)).isEqualTo(1);
+
+		assertThat(store.lastFailure("dump")).contains(INICIO);
+	}
+
+	@Test
+	void unFailSeDescartaSoloPasadosLosCincoMinutos() {
+		Instant limit = INICIO.plus(Duration.ofMinutes(5));
+		storeAt(limit).save("dump", RUN, RunOutcome.FAIL);
+		assertThat(store.discardFutureFailures("dump", INICIO)).isZero();
+		assertThat(store.lastFailure("dump")).contains(limit);
+
+		storeAt(limit.plusNanos(1000)).save("dump", OTRO_RUN, RunOutcome.FAIL);
+
+		assertThat(store.discardFutureFailures("dump", INICIO)).isEqualTo(1);
+		assertThat(store.lastFailure("dump")).contains(limit);
+	}
+
+	@Test
+	void cadaDescarteTocaSoloSuResultadoYSuTrabajo() {
+		Instant future = INICIO.plus(Duration.ofDays(30));
+		storeAt(future).save("dump", RUN, RunOutcome.FAIL);
+		storeAt(future).save("dump", OTRO_RUN, RunOutcome.SUCCESS);
+		storeAt(future).save("vzdump", RUN, RunOutcome.FAIL);
+
+		assertThat(store.discardFutureSuccesses("dump", INICIO)).isEqualTo(1);
+		assertThat(store.lastFailure("dump")).contains(future);
+		assertThat(store.discardFutureFailures("dump", INICIO)).isEqualTo(1);
+
+		assertThat(store.discardFutureFailures("dump", INICIO)).isZero();
+		assertThat(store.lastFailure("dump")).isEmpty();
+		assertThat(store.lastFailure("vzdump")).contains(future);
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = {"O'Brien", "x'; DROP TABLE job_run; --", "' OR '1'='1", "%", "_"})
+	void elUltimoFalloDeUnJobIdHostilEsSoloElSuyo(String jobId) {
+		storeAt(INICIO.plusSeconds(60)).save("vecino", RUN, RunOutcome.FAIL);
+		assertThat(store.lastFailure(jobId)).isEmpty();
+
+		store.save(jobId, RUN, RunOutcome.FAIL);
+
+		assertThat(store.lastFailure(jobId)).contains(INICIO);
+	}
+
 	static Stream<Arguments> argumentosQueFaltan() {
 		return Stream.of(Arguments.of(null, RUN, RunOutcome.SUCCESS), Arguments.of("", RUN, RunOutcome.SUCCESS),
 				Arguments.of("dump", null, RunOutcome.SUCCESS), Arguments.of("dump", RUN, null));
@@ -283,7 +353,7 @@ class JdbcRunStoreTest {
 	}
 
 	@ParameterizedTest
-	@ValueSource(strings = {"save", "lastSuccess"})
+	@ValueSource(strings = {"save", "lastSuccess", "lastFailure", "discardFutureFailures"})
 	@ExtendWith(OutputCaptureExtension.class)
 	void unFalloDeConexionNoEnseñaLaContrasena(String operation, CapturedOutput output) throws IOException {
 		String password = "clave-secreta-que-no-debe-salir";
@@ -297,8 +367,12 @@ class JdbcRunStoreTest {
 		Throwable error = catchThrowable(() -> {
 			if (operation.equals("save")) {
 				unreachable.save("dump", RUN, RunOutcome.SUCCESS);
-			} else {
+			} else if (operation.equals("lastSuccess")) {
 				unreachable.lastSuccess("dump");
+			} else if (operation.equals("lastFailure")) {
+				unreachable.lastFailure("dump");
+			} else {
+				unreachable.discardFutureFailures("dump", INICIO);
 			}
 		});
 

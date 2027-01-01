@@ -94,6 +94,15 @@ class JobDeadlineCheckTest {
 				RunOutcome.SUCCESS);
 	}
 
+	private void failAt(Instant received, long run) {
+		new JdbcRunStore(database.app(), new MutableClock(received, MADRID)).save("dump", new UUID(0, run),
+				RunOutcome.FAIL);
+	}
+
+	private Optional<Instant> failureAt(Instant now) {
+		return arranque(new MutableClock(now, MADRID)).read(dump()).failure();
+	}
+
 	private void retireMissing(String... declared) {
 		new JdbcWatchStore(database.app()).retireMissing(List.of(declared));
 	}
@@ -362,6 +371,18 @@ class JobDeadlineCheckTest {
 			}
 
 			@Override
+			public Optional<Instant> lastFailure(String jobId) {
+				calls.add("lastFailure");
+				return runs.lastFailure(jobId);
+			}
+
+			@Override
+			public int discardFutureFailures(String jobId, Instant now) {
+				calls.add("discardFailures");
+				return runs.discardFutureFailures(jobId, now);
+			}
+
+			@Override
 			public int discardFutureSuccesses(String jobId, Instant now) {
 				calls.add("discard");
 				return runs.discardFutureSuccesses(jobId, now);
@@ -383,7 +404,8 @@ class JobDeadlineCheckTest {
 
 		new JobDeadlineCheck(recordingRuns, recordingWatches, clock).check(dump());
 
-		assertThat(calls).containsExactly("clock", "watchedSince", "discard", "lastSuccess");
+		assertThat(calls).containsExactly("clock", "watchedSince", "lastFailure", "discard", "lastSuccess",
+				"discardFailures");
 	}
 
 	@Test
@@ -453,6 +475,53 @@ class JobDeadlineCheckTest {
 
 		assertThat(verdicts).containsExactly(new JobVerdict(false, PLAZO), new JobVerdict(false, PLAZO));
 		assertThat(count("job_run_discarded")).isEqualTo(1);
+	}
+
+	@Test
+	void unFalloCuentaSoloSiEsPosteriorAlInicioDeVigilancia() {
+		checkAt(VISTO);
+		failAt(VISTO.minus(MICRO), 1);
+		failAt(VISTO, 2);
+		assertThat(failureAt(VISTO)).isEmpty();
+
+		failAt(VISTO.plus(MICRO), 3);
+
+		assertThat(failureAt(VISTO.plus(MICRO))).contains(VISTO.plus(MICRO));
+	}
+
+	@Test
+	void unFalloNoAnteriorAlUltimoExitoMandaYUnoAnteriorNo() {
+		checkAt(VISTO);
+		Instant success = at("2027-06-10T02:20:00+02:00");
+		successAt(success, "dump", 1);
+		failAt(success.minus(MICRO), 2);
+		assertThat(failureAt(success)).isEmpty();
+
+		// si coinciden en el microsegundo, manda el fallo
+		failAt(success, 3);
+
+		assertThat(failureAt(success)).contains(success);
+	}
+
+	@Test
+	void unExitoFuturoDescartadoNoTapaUnFallo() {
+		checkAt(VISTO);
+		Instant failure = at("2027-06-10T02:20:00+02:00");
+		failAt(failure, 1);
+		successAt(at("2027-07-01T02:10:00+02:00"), "dump", 2);
+
+		assertThat(failureAt(failure)).contains(failure);
+	}
+
+	@Test
+	void unFalloHastaCincoMinutosPorDelanteNoSeDescarta() {
+		checkAt(VISTO);
+		Instant failure = VISTO.plus(Duration.ofMinutes(5));
+		failAt(failure, 1);
+
+		assertThat(failureAt(VISTO)).contains(failure);
+		assertThat(failureAt(VISTO)).contains(failure);
+		assertThat(count("job_run_discarded")).isZero();
 	}
 
 	private interface Call {

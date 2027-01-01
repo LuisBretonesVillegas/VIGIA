@@ -66,6 +66,16 @@ class RunReceiverTest extends JobTaskFixture {
 			}
 
 			@Override
+			public Optional<Instant> lastFailure(String jobId) {
+				return runs.lastFailure(jobId);
+			}
+
+			@Override
+			public int discardFutureFailures(String jobId, Instant now) {
+				return runs.discardFutureFailures(jobId, now);
+			}
+
+			@Override
 			public int discardFutureSuccesses(String jobId, Instant now) {
 				return runs.discardFutureSuccesses(jobId, now);
 			}
@@ -188,16 +198,18 @@ class RunReceiverTest extends JobTaskFixture {
 	}
 
 	@Test
-	void unFalloSeguidoDeUnExitoNoMueveElPlazoNiEvitaLaCaida() {
+	void unFalloSeguidoDeUnExitoCuentaComoFalloYAvisaUnaSolaVez() {
 		start();
 		go(at("2027-06-10T02:20:00+02:00"));
 		receiver.receive(RUN, FAIL);
 		receiver.receive(RUN, SUCCESS);
 		task.run();
 
+		assertThat(lines()).containsExactly(aviso(ID, RUN, FAIL), fallo("10/06/2027 02:20"));
+
 		pasadaEn(task, "2027-06-10T04:00:00+02:00");
 
-		assertThat(lines()).containsExactly(aviso(ID, RUN, FAIL), CAIDA);
+		assertThat(lines()).containsExactly(aviso(ID, RUN, FAIL), fallo("10/06/2027 02:20"));
 		assertThat(row()).isEqualTo(down(null, null));
 	}
 

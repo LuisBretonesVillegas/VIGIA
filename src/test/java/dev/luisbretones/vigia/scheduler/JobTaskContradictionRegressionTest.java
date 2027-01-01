@@ -52,6 +52,16 @@ class JobTaskContradictionRegressionTest extends JobTaskFixture {
 			}
 
 			@Override
+			public Optional<Instant> lastFailure(String jobId) {
+				return runs.lastFailure(jobId);
+			}
+
+			@Override
+			public int discardFutureFailures(String jobId, Instant now) {
+				return runs.discardFutureFailures(jobId, now);
+			}
+
+			@Override
 			public int discardFutureSuccesses(String jobId, Instant now) {
 				return runs.discardFutureSuccesses(jobId, now);
 			}

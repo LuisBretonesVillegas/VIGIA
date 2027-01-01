@@ -64,6 +64,10 @@ abstract class JobTaskFixture {
 		return caida(ID, plazo);
 	}
 
+	static String fallo(String hora) {
+		return "🔴 " + ID + ": ha avisado de que falló (" + hora + ")";
+	}
+
 	static String recuperado(String plazo) {
 		return "🟢 " + ID + " se ha recuperado. Próximo plazo: " + plazo;
 	}
@@ -112,6 +116,16 @@ abstract class JobTaskFixture {
 
 	void successAt(String madrid) {
 		successAt(ID, madrid);
+	}
+
+	/** Un fallo recibido a esa hora, aunque el reloj de Vigía marque otra. */
+	void failAt(String jobId, String madrid) {
+		new JdbcRunStore(database.app(), new MutableClock(at(madrid), ZoneOffset.UTC)).save(jobId, new UUID(0, ++runs),
+				RunOutcome.FAIL);
+	}
+
+	void failAt(String madrid) {
+		failAt(ID, madrid);
 	}
 
 	/** Lee la fila sin pasar por JdbcJobStateStore. Null si no existe. */

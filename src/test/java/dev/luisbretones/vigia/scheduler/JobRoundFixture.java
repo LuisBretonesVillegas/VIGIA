@@ -69,6 +69,16 @@ abstract class JobRoundFixture {
 			}
 
 			@Override
+			public Optional<Instant> lastFailure(String jobId) {
+				return Optional.empty();
+			}
+
+			@Override
+			public int discardFutureFailures(String jobId, Instant now) {
+				return 0;
+			}
+
+			@Override
 			public int discardFutureSuccesses(String jobId, Instant now) {
 				return 0;
 			}

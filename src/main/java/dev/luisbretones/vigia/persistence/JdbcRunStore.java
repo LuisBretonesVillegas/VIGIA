@@ -22,7 +22,7 @@ import dev.luisbretones.vigia.job.SaveResult;
  */
 public final class JdbcRunStore implements RunStore {
 
-	// desajuste de reloj que se tolera antes de dar un éxito por futuro
+	// desajuste de reloj que se tolera antes de dar un aviso por futuro
 	private static final Duration MAX_AHEAD = Duration.ofMinutes(5);
 
 	private final JdbcTemplate jdbc;
@@ -56,22 +56,40 @@ public final class JdbcRunStore implements RunStore {
 
 	@Override
 	public Optional<Instant> lastSuccess(String jobId) {
-		OffsetDateTime last = jdbc.queryForObject("""
-				SELECT max(received_at) FROM job_run r
-				WHERE job_id = ? AND outcome = 'SUCCESS' AND NOT EXISTS (
-					SELECT 1 FROM job_run_discarded d WHERE d.job_id = r.job_id AND d.run_id = r.run_id)
-				""", (row, n) -> row.getObject(1, OffsetDateTime.class), jobId);
-		return Optional.ofNullable(last).map(OffsetDateTime::toInstant);
+		return last(jobId, RunOutcome.SUCCESS);
+	}
+
+	@Override
+	public Optional<Instant> lastFailure(String jobId) {
+		return last(jobId, RunOutcome.FAIL);
 	}
 
 	@Override
 	public int discardFutureSuccesses(String jobId, Instant now) {
+		return discardFuture(jobId, RunOutcome.SUCCESS, now);
+	}
+
+	@Override
+	public int discardFutureFailures(String jobId, Instant now) {
+		return discardFuture(jobId, RunOutcome.FAIL, now);
+	}
+
+	private Optional<Instant> last(String jobId, RunOutcome outcome) {
+		OffsetDateTime last = jdbc.queryForObject("""
+				SELECT max(received_at) FROM job_run r
+				WHERE job_id = ? AND outcome = ? AND NOT EXISTS (
+					SELECT 1 FROM job_run_discarded d WHERE d.job_id = r.job_id AND d.run_id = r.run_id)
+				""", (row, n) -> row.getObject(1, OffsetDateTime.class), jobId, outcome.name());
+		return Optional.ofNullable(last).map(OffsetDateTime::toInstant);
+	}
+
+	private int discardFuture(String jobId, RunOutcome outcome, Instant now) {
 		OffsetDateTime at = OffsetDateTime.ofInstant(now.truncatedTo(ChronoUnit.MICROS), ZoneOffset.UTC);
 		return jdbc.update("""
 				INSERT INTO job_run_discarded (job_id, run_id, discarded_at)
 				SELECT job_id, run_id, ? FROM job_run
-				WHERE job_id = ? AND outcome = 'SUCCESS' AND received_at > ?
+				WHERE job_id = ? AND outcome = ? AND received_at > ?
 				ON CONFLICT DO NOTHING
-				""", at, jobId, at.plus(MAX_AHEAD));
+				""", at, jobId, outcome.name(), at.plus(MAX_AHEAD));
 	}
 }

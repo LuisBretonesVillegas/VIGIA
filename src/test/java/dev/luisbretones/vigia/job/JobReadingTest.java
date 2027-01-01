@@ -56,6 +56,18 @@ class JobReadingTest {
 			}
 
 			@Override
+			public Optional<Instant> lastFailure(String jobId) {
+				calls.add("lastFailure");
+				return real.lastFailure(jobId);
+			}
+
+			@Override
+			public int discardFutureFailures(String jobId, Instant now) {
+				calls.add("discardFailures");
+				return real.discardFutureFailures(jobId, now);
+			}
+
+			@Override
 			public int discardFutureSuccesses(String jobId, Instant at) {
 				calls.add("discard");
 				return real.discardFutureSuccesses(jobId, at);
@@ -67,7 +79,8 @@ class JobReadingTest {
 
 	@Test
 	void sinExitosDaElVeredictoYNingunExito() {
-		assertThat(check(VISTO).read(DUMP)).isEqualTo(new JobReading(new JobVerdict(false, PLAZO), Optional.empty()));
+		assertThat(check(VISTO).read(DUMP))
+				.isEqualTo(new JobReading(new JobVerdict(false, PLAZO), Optional.empty(), Optional.empty()));
 	}
 
 	@Test
@@ -76,7 +89,7 @@ class JobReadingTest {
 		successAt(antiguo, 1);
 
 		assertThat(check(VISTO).read(DUMP))
-				.isEqualTo(new JobReading(new JobVerdict(false, PLAZO), Optional.of(antiguo)));
+				.isEqualTo(new JobReading(new JobVerdict(false, PLAZO), Optional.of(antiguo), Optional.empty()));
 	}
 
 	@Test
@@ -87,7 +100,18 @@ class JobReadingTest {
 
 		JobReading reading = check(VISTO).read(DUMP);
 
-		assertThat(reading).isEqualTo(new JobReading(new JobVerdict(false, PLAZO), Optional.of(valido)));
-		assertThat(calls).containsExactly("discard", "lastSuccess");
+		assertThat(reading)
+				.isEqualTo(new JobReading(new JobVerdict(false, PLAZO), Optional.of(valido), Optional.empty()));
+		assertThat(calls).containsExactly("lastFailure", "discard", "lastSuccess", "discardFailures");
+	}
+
+	@Test
+	void unFalloFuturoCuentaSoloLaPrimeraVez() {
+		check(VISTO).read(DUMP);
+		Instant futuro = Instant.parse("2027-07-01T00:10:00Z");
+		runs(database, futuro).save("dump", new UUID(0, 1), RunOutcome.FAIL);
+
+		assertThat(check(VISTO).read(DUMP).failure()).contains(futuro);
+		assertThat(check(VISTO).read(DUMP).failure()).isEmpty();
 	}
 }

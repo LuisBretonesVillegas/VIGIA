@@ -112,9 +112,14 @@ final class JobTask extends AlertingTask {
 		}
 		// el texto se prepara antes de cambiar el estado, como en MonitorTask
 		String deadline = MADRID_TIME.format(reading.verdict().deadline());
-		if (reading.verdict().overdue()) {
-			String alertIfDown = pendingWith(
-					"🔴 " + job.id() + ": no ha llegado el aviso de que terminó bien. Plazo: " + deadline);
+		Instant failure = reading.failure().orElse(null);
+		boolean overdue = reading.verdict().overdue();
+		// un solo estado: fallo y plazo vencido son el mismo incidente
+		if (failure != null || overdue) {
+			String reason = failure != null
+					? "ha avisado de que falló (" + MADRID_TIME.format(failure) + ")"
+					: "no ha llegado el aviso de que terminó bien. Plazo: " + deadline;
+			String alertIfDown = pendingWith("🔴 " + job.id() + ": " + reason);
 			if (machine.onResult(false) == AlertEvent.WENT_DOWN) {
 				changePending(alertIfDown);
 				successAtFall = success;
@@ -128,7 +133,7 @@ final class JobTask extends AlertingTask {
 			}
 		}
 		logSafely(() -> log.info("trabajo '{}' -> {} (plazo {})", job.id(),
-				reading.verdict().overdue() ? "VENCIDO" : "en plazo", deadline));
+				failure != null ? "FALLO" : overdue ? "VENCIDO" : "en plazo", deadline));
 
 		saveAndSend();
 	}
