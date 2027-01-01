@@ -33,23 +33,176 @@ espera una vez, en la primera, y en marzo a las 03:00. Es la regla del cron de D
 | Evento | Transición | Motivo de la alerta |
 |---|---|---|
 | Plazo vencido sin `success` | UP a DOWN | Ejecución no recibida |
-| `fail` | UP a DOWN | El que envía el trabajo |
+| `fail` | UP a DOWN | El trabajo ha avisado de que falló |
 | `start` sin final tras `max_runtime` | UP a DOWN | Ejecución atascada |
 | `success` con tamaño anómalo | UP a DOWN | Tamaño fuera de rango |
 | `success` válido | DOWN a UP | Recuperado |
+
+`start`, `max_runtime`, `min_bytes` y el tamaño anómalo no existen todavía: ver "Aplazado" en la API.
 
 En los check-ins no hay `PENDING_DOWN`: la tolerancia ya va en el plazo. Los checks HTTP y ping
 de la v1 no cambian.
 
 ## API (entrega 2.1)
 
+Plan aprobado el 2027-01-01. Las decisiones de esta sección son **por Claude con permiso de Luis, pendientes de que lo
+revise**. Esta sección basta para construir la entrega sin haber visto la conversación en que se decidió.
+
+### Pasos de la 2.1
+
+No se divide más. Cada commit lleva tests primero, suite completa y `seguridad` antes de hacerlo.
+
+| Paso | Commits | Estado |
+|---|---|---|
+| Sacar la clave | 1. Modo `--vigia.migrate` y migración V7. 2. Vigía valida la versión sin `vigia_owner`; unidad y `env.example` | Pendiente |
+| El fallo avisa | 3. Un `fail` da 🔴 en la pasada siguiente | Pendiente |
+| Abrir la puerta | 4. Tokens en el YAML. 5. Servidor TLS, contrato y límites, sin conectar. 6. Conectarlo y quitar el bloqueo | Pendiente |
+| Volcados | 7. Script común de aviso y volcados de PostgreSQL y MariaDB. 8. Guía y cierre | Pendiente |
+
+`rompedor` da una sola vuelta, **al final del commit 6**: el riesgo está en la API. Da otra solo si encuentra algo grave.
+Al segundo fallo grave en el mismo sitio, se para y se simplifica. Los volcados se prueban con uno roto a propósito.
+
+### Aplazado, y choca con `CLAUDE.md`
+
+**Aplazamiento decidido por Claude, pendiente de que Luis lo revise**, porque `CLAUDE.md` los pide:
+
+| Qué | Cuándo | Por qué |
+|---|---|---|
+| `start` y `max_runtime` | 2.2 | Hacen falta con vzdump, que dura horas. Exigen otra tabla y otra llamada |
+| Bytes, duración, sha256 y código de salida, y `min_bytes` | 2.4 | Nada los usa hasta entonces. Hasta la 2.4, el tamaño lo comprueba el script |
+| Motivo del fallo | Sin fecha | Es texto ajeno que acabaría en Telegram. El 🔴 dice que el trabajo avisó de que falló |
+| Purga de `job_run` | Se revisa en la 2.4 | Una copia diaria son 365 filas al año. Purgar daría a Vigía permiso para borrar historial |
+
+### Servidor
+
+- **`HttpsServer` del JDK**, sin dependencias nuevas. Descartado Spring Web: trae Tomcat y JSON para dos rutas.
+- Probado el 2027-01-01 con el JDK 25 y `sun.net.httpserver.maxReqTime=5`: corta cabeceras, cuerpos y saludos TLS a medias
+  en 5 o 6 s, y las conexiones mudas en unos 10 s. Con la cola llena cierra la conexión y sigue funcionando. Falta
+  probarlo con el Java del LXC.
+- Esas propiedades del JDK se leen una sola vez: se fijan en el código, antes de usar el servidor.
+- **Sin dirección por defecto.** Necesita `vigia.api.address`, `vigia.api.cert` y `vigia.api.key`; `vigia.api.port` es
+  8443 si no se indica. La dirección es una IPv4 escrita con números, privada o de loopback. Nunca `0.0.0.0` ni un nombre.
+- **TLS siempre**, sin opción de HTTP: en claro, quien escuche la red roba el token y da por buena una copia rota. El
+  certificado es propio, en PEM, y se lee con `PemSslStoreBundle` de Spring Boot. Descartado Caddy delante: el tramo
+  entre Caddy y Vigía iría en claro si están en contenedores distintos.
+
+| Configuración | Qué hace Vigía |
+|---|---|
+| Sin trabajos y sin API | Arranca y no abre ningún puerto |
+| API a medias, o certificado que no vale | No arranca y dice qué falta |
+| Trabajos sin API, o un trabajo sin `token_sha256` | No arranca y dice qué falta |
+| API completa | Arranca y escucha solo en esa dirección |
+
+Todo esto se comprueba antes de esperar a la base. Ningún mensaje copia un hash ni el contenido de la clave.
+
+### Tokens
+
+- Uno por trabajo, de 256 bits al azar. En el YAML solo va su SHA-256, en `token_sha256`: 64 cifras hexadecimales en
+  minúscula. Dos trabajos con el mismo hash son un error. Basta SHA-256 porque el token es aleatorio, no una contraseña.
+- Se compara con `MessageDigest.isEqual`. Si el trabajo no existe o su id no vale, se compara con un hash falso. Trabajo
+  inexistente, token malo, token de otro trabajo y cabecera ausente dan **el mismo 401**, con cuerpo vacío.
+- Se genera en el equipo de la copia, con `id` y la carpeta `/root/.vigia` (permisos 700) ya creados. El token no sale por
+  pantalla, en el historial ni en `ps`. La segunda orden enseña el hash, que es lo que va al YAML:
+
+  ```bash
+  (umask 077; printf 'Authorization: Bearer %s\n' "$(openssl rand -hex 32)" > /root/.vigia/$id.header)
+  sed 's/^Authorization: Bearer //' /root/.vigia/$id.header | tr -d '\n' | sha256sum
+  ```
+- **Rotar:** crear otro archivo, cambiar el hash, reiniciar Vigía y sustituir el archivo, lejos de la hora de la copia.
+  Descartado aceptar dos hashes a la vez: un token viejo podría quedarse olvidado.
+
+### Contrato
+
 | Método | Ruta | Uso |
 |---|---|---|
-| POST | `/api/v1/checkins/{id}/start` | Inicio, devuelve `run_id` |
-| POST | `/api/v1/checkins/{id}` | Éxito, con metadatos JSON |
-| POST | `/api/v1/checkins/{id}/fail` | Fallo, con motivo |
+| POST | `/api/v1/checkins/{id}` | Terminó bien |
+| POST | `/api/v1/checkins/{id}/fail` | Terminó mal |
 
-Token por trabajo en `Authorization`. Solo red interna, con TLS.
+Cabecera `Authorization: Bearer <token>`. Cuerpo `run_id=<uuid>&finished_at=<segundos Unix>`: los dos campos son
+obligatorios, una vez cada uno y sin ninguno más. Descartado JSON: exige otra librería.
+
+| Código | Significado |
+|---|---|
+| 204 | Guardado, o repetido con el mismo resultado |
+| 400 / 413 | Cuerpo mal formado / de más de 1 KB |
+| 401 | Token malo o trabajo inexistente |
+| 404 / 405 | Otra ruta / otro método |
+| 409 | El mismo `run_id` con otro resultado: vale el primero |
+| 422 | `finished_at` de hace más de 15 minutos o más de 5 en el futuro |
+| 429 | Demasiadas peticiones, con `Retry-After` |
+| 503 | No se ha guardado: reintentar. Sin detalles de la base |
+
+- **Orden:** límite por IP, ruta y método, token, límite por trabajo, cuerpo, hora y guardar. El 409 y el 422 solo salen
+  con el token ya validado: antes revelarían que el trabajo existe.
+- **Idempotencia:** el script crea el `run_id` una vez y lo repite en cada reintento.
+- **Aviso atrasado:** `finished_at` evita que el aviso de ayer cuente como el de hoy. Un reloj mal puesto da 🔴, no
+  silencio. Descartado un `run_id` emitido por `start`: exige otra tabla y otra llamada.
+- **El aviso nunca hace fallar la copia:** `curl` lleva `--cacert` (nunca `-k`), `-H @archivo`, tiempo máximo y unos 10
+  minutos de reintentos, menos que los 15 del margen. Si no lo consigue, escribe en stderr y el script sale con el
+  código de la copia.
+
+### Límites de la API
+
+- 5 s por petición, 32 conexiones, 4 hilos propios y una cola de 16.
+- 30 peticiones por minuto por IP, antes de mirar el token, y 10 por trabajo, después. Cuentan las repeticiones. La
+  memoria de IP tiene un tope. Los 401 dejan una línea de log por minuto como mucho, con cuántos han sido.
+- **Un solo guardado a la vez**, con su conexión: el pool pasa de 4 a 5. Si sigue ocupado a los 5 s, responde 503.
+- El error de la base va al log con `DatabaseErrors.describe`, nunca a la respuesta.
+
+Límites conocidos:
+
+- Un equipo de la red puede saturar la API. Causa falsos 🔴, nunca un silencio, y no frena los checks.
+- Un aviso reintentado justo después de la siguiente hora prevista cuenta como el de esa hora.
+- Si el certificado caduca, los trabajos no pueden avisar y sale 🔴.
+
+### Conectar (commit 6)
+
+- `VigiaRunner` abre la API al final, y `destroy()` la cierra antes de parar a los vigilantes. Cada aviso pasa por el
+  `RunReceiver` de su trabajo, con el mismo `JobTask` que lo vigila.
+- **La API se abre cuando el inicio de vigilancia de cada trabajo ya está guardado.** Un `fail` anterior a ese inicio no
+  cuenta, así que uno que llegase antes de la primera pasada de un trabajo nuevo se perdería.
+- Se quitan el bloqueo de arranque y `--vigia.jobs-without-api` en el mismo commit.
+- Tests antiguos que cambian: `VigiaRunnerJobsTest`, `VigiaRunnerJobThreadTest` y `VigiaRunnerJobsWithoutApiTest`, cuyos
+  casos útiles pasan a usar la API, y `DatabasePoolSizeTest` (5 conexiones). Cambia el requisito, no se relajan.
+
+### Volcados (commits 7 y 8)
+
+- Un script común de aviso y dos volcados, en `deploy/`, para PostgreSQL y MariaDB. Avisan de que terminó bien solo si el
+  volcado salió con 0 y supera la comprobación: `pg_restore -f /dev/null` en PostgreSQL, y en MariaDB `gzip -t` y la
+  línea final `Dump completed`. Si no, avisan con `/fail`.
+- Un volcado roto nunca sustituye al último bueno. Las contraseñas no van en la línea de comandos.
+- **La entrega se cierra** cuando un volcado roto a propósito da 🔴 y el siguiente bueno da 🟢.
+
+### La clave de `vigia_owner`, fuera de Vigía
+
+El proceso que escucha en la red no puede cambiar tablas. Migrar es otra orden del mismo jar.
+
+- **`--vigia.migrate`** migra y termina. No vigila, no lee el YAML ni usa Telegram. Solo escribe cuántas migraciones ha
+  aplicado o un error sin la URL ni la clave. Termina distinto de 0 ante cualquier fallo.
+- Lo lanza Luis en cada actualización con `systemctl start vigia-migrate`. Esa unidad no arranca sola. Su clave va en
+  `/etc/vigia/migrate.env` (root, 600) y usa otro usuario (`DynamicUser`, por probar en el LXC). Descartado migrar en cada
+  arranque con `ExecStartPre`: la clave se usaría siempre.
+- **Vigía solo valida la versión**, como `vigia_app`, con `validate` de Flyway. La V7 le da lectura del historial.
+
+| Base | Qué hace Vigía |
+|---|---|
+| En su versión, o más nueva | Arranca |
+| Vacía, atrasada o con migraciones distintas | No vigila. Reintenta cada 10 s y al minuto manda un 🔴 con la orden que hay que ejecutar. Al migrar, sigue sola |
+| No responde | Igual, con el aviso de base caída |
+| `VIGIA_DB_MIGRATION_PASSWORD` sigue en su entorno | No arranca y dice de dónde quitarla |
+
+### Un `fail` avisa
+
+Hasta ahora un `fail` se guardaba y el 🔴 esperaba al plazo.
+
+- **Un solo estado por trabajo.** Cae si el plazo vence o si hay un `fail` posterior al último éxito y al inicio de
+  vigilancia. Las dos cosas seguidas son un incidente y dan un 🔴. Solo recupera un éxito posterior, y en plazo.
+- **Se decide leyendo la base en cada pasada**, no al recibir el aviso. Así un `fail` no se pierde si la base va lenta,
+  si falla la lectura o si Vigía se reinicia.
+- Un `fail` con fecha de más de 5 minutos en el futuro cuenta en la pasada que lo ve y después se descarta: si no, ningún
+  éxito sería posterior y el trabajo no se recuperaría nunca.
+
+Límite conocido: si un `fail` y un éxito llegan entre dos pasadas, no hay 🔴. Lo último que se sabe es que terminó bien.
 
 ## Persistencia (entrega 2.0)
 
@@ -260,43 +413,45 @@ Límites conocidos:
 Aprobado por Luis el 2026-12-31. Decidido por Claude el 2027-01-01, pendiente de que Luis lo revise: los textos, callar
 las recuperaciones parciales y que solo `true` active la opción.
 
-### Antes de instalar la 2.0
+### Antes de instalar
 
-1. **Validar el `checks.yml` real con el jar nuevo**, sin tocar la base ni Telegram. El puerto 1 no lo usa nadie:
+Guía única. Vale para pasar **de la v1 directamente a la 2.1**: la 2.0 no está instalada. No se instala hasta cerrar la
+2.1. Los pasos de la API se completan en el commit 8.
+
+1. **Java del LXC:** `java -version` tiene que dar 21 o más, y `java --list-modules | grep jdk.httpserver`, una línea.
+2. **Validar el `checks.yml` real con el jar nuevo**, sin trabajos, sin tocar la base ni Telegram. El puerto 1 no lo usa
+   nadie:
 
    ```bash
    timeout 20 env -u VIGIA_TG_TOKEN -u VIGIA_TG_CHAT java -jar vigia-nuevo.jar \
      --vigia.config=/opt/vigia/checks.yml --spring.datasource.url=jdbc:postgresql://127.0.0.1:1/validar
    ```
 
-   Si llega a "base de datos no disponible", el archivo vale. Si no, sale el error con su motivo. La 2.0 es más estricta
-   que la v1: rechaza claves desconocidas en la raíz y claves repetidas. No debe tener trabajos todavía.
-2. **Copia del jar y del `checks.yml`:** `cp -p /opt/vigia/vigia.jar /opt/vigia/vigia-anterior.jar`, y lo mismo con el YAML.
-3. **Base de datos.** Si aún no existe, prepararla como dice `deploy/env.example`. Si existe, parar Vigía y copiarla:
-   `(umask 077; sudo -u postgres pg_dump -Fc vigia > vigia-antes.dump) && pg_restore -f /dev/null vigia-antes.dump`.
-   Lo segundo la recorre entera, así que una copia cortada da error. Después, `echo $?` tiene que dar 0. Estos dos
-   comandos no se han probado aquí: no hay cliente de PostgreSQL en el equipo de desarrollo.
-4. **Instalar:** cambiar el jar y `systemctl restart vigia`.
-5. **Qué mirar tras arrancar:** `systemctl status vigia` en marcha, `journalctl -u vigia -n 50` con "Vigía en marcha", el
-   número de checks esperado y "0 trabajos", sin `ERROR`. A los 10 minutos, que siga igual y que `NRestarts` sea 0 en
-   `systemctl show vigia -p NRestarts`. Si se puede, parar un servicio de prueba y ver su 🔴 y su 🟢.
+   Si llega a "base de datos no disponible", el archivo vale. Si no, sale el error con su motivo. La v2 es más estricta
+   que la v1: rechaza claves desconocidas en la raíz y claves repetidas.
+3. **Parar y copiar lo que hay:** `systemctl stop vigia`, `cp -p /opt/vigia/vigia.jar /opt/vigia/vigia-anterior.jar`, y lo
+   mismo con el YAML y con `/etc/vigia/env`.
+4. **Base de datos.**
+   - Viniendo de la v1 no existe: crear los roles y la base vacía como dice `deploy/env.example`.
+   - Si ya existe, copiarla:
+     `(umask 077; sudo -u postgres pg_dump -Fc vigia > vigia-antes.dump) && pg_restore -f /dev/null vigia-antes.dump`.
+     Después, `echo $?` tiene que dar 0. No se ha probado aquí: no hay cliente de PostgreSQL en el equipo de desarrollo.
+5. **Claves, en dos archivos** (root, 600), con las plantillas de `deploy/`: la de `vigia_app` en `/etc/vigia/env` y la de
+   `vigia_owner` **solo** en `/etc/vigia/migrate.env`.
+6. **Instalar:** cambiar el jar, copiar `vigia.service` y `vigia-migrate.service` a `/etc/systemd/system/` y ejecutar
+   `systemctl daemon-reload`.
+7. **Migrar:** `systemctl start vigia-migrate`. Si falla, `journalctl -u vigia-migrate -n 20` dice por qué. No seguir
+   hasta que termine bien.
+8. **Arrancar sin trabajos:** `systemctl start vigia`. Mirar que `systemctl status vigia` esté en marcha y que
+   `journalctl -u vigia -n 50` diga "Vigía en marcha", con el número de checks esperado, "0 trabajos" y sin `ERROR`. A los
+   10 minutos, que siga igual y que `systemctl show vigia -p NRestarts` dé 0. Si se puede, parar un servicio de prueba y
+   ver su 🔴 y su 🟢.
+9. **Después, la API:** certificado, tokens y trabajos, de uno en uno. Se escribe en el commit 8.
 
-**Volver atrás:** parar Vigía, reponer `vigia-anterior.jar` y el YAML, y arrancar. La base no se toca: una versión con
-base arranca sobre la V6, y la v1 no usa base. La copia solo hace falta si se dañan los datos.
+**Actualizar más adelante:** los mismos pasos. El 5 ya está hecho.
 
-### Pendiente para la 2.1
-
-- Conectar `RunReceiver`, que recibe las ejecuciones, con la API. Al hacerlo, quitar el bloqueo de arranque con trabajos
-  y la opción `jobs-without-api`.
-- Validar el id del trabajo antes de llegar a la base: longitud, formato, carácter NUL y Unicode mal
-  formado.
-- Limitar la frecuencia por cliente y decidir cómo se purga `job_run`: `vigia_app` no puede borrar.
-- El límite de frecuencia tiene que cubrir también las repeticiones: repetir en rueda más de 100 contradicciones
-  volvería a avisar de cada una y llenaría el log.
-- Un fallo al guardar una ejecución se responde con un error genérico: el mensaje de la base puede llevar datos.
-- `REPEATED_DIFFERENT` solo se devuelve con el token de ese trabajo ya validado. Si no, revelaría que existe.
-- Un aviso atrasado no puede contar como el de hoy. Propuesta: aceptar solo un `run_id` emitido por
-  `start` para ese trabajo, con caducidad.
+**Volver atrás:** parar Vigía, reponer el jar, el YAML y `/etc/vigia/env` anteriores, y arrancar. La base no se toca: la v1
+no la usa, y una versión con base arranca aunque la base sea más nueva. La copia solo hace falta si se dañan los datos.
 
 ## Alertas
 
