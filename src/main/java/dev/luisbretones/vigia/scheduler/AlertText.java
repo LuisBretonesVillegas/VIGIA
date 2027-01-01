@@ -15,6 +15,7 @@ final class AlertText {
 	private static final int MAX_LENGTH_IN_LOG = 500;
 	// caben la primera línea, la de omitidos y la última
 	private static final int MAX_LINE_WHEN_FULL = 1950;
+	private static final int MAX_LISTED = 20;
 	private static final String OMITTED_PREFIX = "… avisos omitidos: ";
 	private static final Pattern OMITTED = Pattern.compile(OMITTED_PREFIX + "(\\d{1,9})");
 	private static final Pattern LINE_BREAK_OR_CONTROL = Pattern.compile("[\\p{Cc}\\u2028\\u2029]");
@@ -24,6 +25,15 @@ final class AlertText {
 
 	static String singleLine(String text) {
 		return LINE_BREAK_OR_CONTROL.matcher(text).replaceAll(" ");
+	}
+
+	/** "a, b, c y M más": nombra como mucho los 20 primeros. */
+	static String list(List<String> items) {
+		int omitted = items.size() - MAX_LISTED;
+		if (omitted <= 0) {
+			return String.join(", ", items);
+		}
+		return String.join(", ", items.subList(0, MAX_LISTED)) + " y " + omitted + " más";
 	}
 
 	/**

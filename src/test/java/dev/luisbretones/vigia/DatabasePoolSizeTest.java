@@ -22,6 +22,7 @@ import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.mock.env.MockEnvironment;
 
 import dev.luisbretones.vigia.scheduler.CheckScheduler;
+import dev.luisbretones.vigia.scheduler.JobScheduler;
 import dev.luisbretones.vigia.support.TestPostgres;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -50,7 +51,7 @@ class DatabasePoolSizeTest {
 						.as("conexiones para %d hilos", threads).isGreaterThanOrEqualTo(threads));
 	}
 
-	/** Arranca como en producción y cuenta los hilos de los dos executors. */
+	/** Arranca como en producción y cuenta los hilos de los tres executors. */
 	private int threadsUsingTheDatabase() throws IOException {
 		Path config = Files.writeString(tempDir.resolve("checks.yml"), """
 				checks:
@@ -63,17 +64,20 @@ class DatabasePoolSizeTest {
 		TestPostgres database = TestPostgres.emptyDatabase();
 		VigiaRunner runner = new VigiaRunner(new MockEnvironment().withProperty("vigia.config", config.toString()),
 				Flyway.configure().dataSource(database.owner()).load(), database.app());
-		ScheduledExecutorService[] executors = new ScheduledExecutorService[2];
+		ScheduledExecutorService[] executors = new ScheduledExecutorService[3];
 
 		try (MockedConstruction<CheckScheduler> schedulers = mockConstruction(CheckScheduler.class,
-				(mock, context) -> executors[0] = (ScheduledExecutorService) context.arguments().get(2))) {
+				(mock, context) -> executors[0] = (ScheduledExecutorService) context.arguments().get(2));
+				MockedConstruction<JobScheduler> jobs = mockConstruction(JobScheduler.class,
+						(mock, context) -> executors[2] = (ScheduledExecutorService) context.arguments().get(1))) {
 			try {
 				runner.run(new DefaultApplicationArguments());
 				ArgumentCaptor<ScheduledExecutorService> captor = ArgumentCaptor
 						.forClass(ScheduledExecutorService.class);
 				verify(schedulers.constructed().getFirst()).watchDatabase(any(), captor.capture());
 				executors[1] = captor.getValue();
-				return threads(executors[0]) + threads(executors[1]);
+				assertThat(jobs.constructed()).as("vigilante de trabajos").hasSize(1);
+				return threads(executors[0]) + threads(executors[1]) + threads(executors[2]);
 			} finally {
 				runner.destroy();
 				for (ScheduledExecutorService executor : executors) {

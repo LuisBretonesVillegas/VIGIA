@@ -24,10 +24,13 @@ import dev.luisbretones.vigia.alert.TelegramNotifier;
 import dev.luisbretones.vigia.config.CheckDefinition;
 import dev.luisbretones.vigia.config.ChecksConfigLoader;
 import dev.luisbretones.vigia.config.VigiaConfig;
+import dev.luisbretones.vigia.job.JobDefinition;
 import dev.luisbretones.vigia.persistence.JdbcDatabaseProbe;
 import dev.luisbretones.vigia.persistence.JdbcStateStore;
+import dev.luisbretones.vigia.persistence.JdbcWatchStore;
 import dev.luisbretones.vigia.scheduler.CheckFactory;
 import dev.luisbretones.vigia.scheduler.CheckScheduler;
+import dev.luisbretones.vigia.scheduler.JobScheduler;
 import dev.luisbretones.vigia.startup.DatabaseWaiter;
 import dev.luisbretones.vigia.state.SavedState;
 import dev.luisbretones.vigia.state.StateStore;
@@ -41,6 +44,7 @@ class VigiaRunner implements ApplicationRunner, DisposableBean {
 	private final Flyway flyway;
 	private final DataSource dataSource;
 	private CheckScheduler scheduler;
+	private JobScheduler jobScheduler;
 	private boolean stopped;
 
 	VigiaRunner(Environment environment, Flyway flyway, DataSource dataSource) {
@@ -68,13 +72,16 @@ class VigiaRunner implements ApplicationRunner, DisposableBean {
 		List<String> names = definitions.stream().map(CheckDefinition::name).toList();
 		AlertNotifier notifier = buildNotifier();
 		StateStore store = new JdbcStateStore(dataSource);
+		JdbcWatchStore watchStore = new JdbcWatchStore(dataSource);
+		List<String> jobIds = config.jobs().stream().map(JobDefinition::id).toList();
 		Map<String, SavedState> saved = new HashMap<>();
 		new DatabaseWaiter(notifier, Clock.systemUTC(), Thread::sleep).await(() -> {
 			flyway.migrate();
 			store.resetMissing(names);
 			saved.putAll(store.loadAll());
+			watchStore.retireMissing(jobIds);
 		});
-		startScheduler(notifier, store, definitions, saved);
+		startScheduler(notifier, store, definitions, saved, watchStore);
 		log.info("Vigía en marcha: {} checks cargados desde {}", definitions.size(), configPath);
 	}
 
@@ -91,7 +98,7 @@ class VigiaRunner implements ApplicationRunner, DisposableBean {
 	}
 
 	private synchronized void startScheduler(AlertNotifier notifier, StateStore store,
-			List<CheckDefinition> definitions, Map<String, SavedState> saved) {
+			List<CheckDefinition> definitions, Map<String, SavedState> saved, JdbcWatchStore watchStore) {
 		// destroy() llega desde otro hilo, quizá mientras se esperaba a la base
 		if (stopped) {
 			throw new IllegalStateException("Vigía se ha parado antes de empezar a vigilar");
@@ -100,6 +107,8 @@ class VigiaRunner implements ApplicationRunner, DisposableBean {
 		scheduler.start(definitions, saved);
 		// en un hilo propio: una base colgada no frena los checks, ni al revés
 		scheduler.watchDatabase(new JdbcDatabaseProbe(dataSource), Executors.newSingleThreadScheduledExecutor());
+		jobScheduler = new JobScheduler(notifier, Executors.newSingleThreadScheduledExecutor());
+		jobScheduler.start(watchStore);
 	}
 
 	@Override
@@ -107,6 +116,9 @@ class VigiaRunner implements ApplicationRunner, DisposableBean {
 		stopped = true;
 		if (scheduler != null) {
 			scheduler.stop();
+		}
+		if (jobScheduler != null) {
+			jobScheduler.stop();
 		}
 	}
 

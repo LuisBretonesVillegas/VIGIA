@@ -40,8 +40,7 @@ final class StrictYaml {
 			throw e;
 		} catch (RuntimeException | StackOverflowError e) {
 			// con una etiqueta que no encaja, SnakeYAML lanza excepciones de todo tipo, y
-			// con una
-			// clave que se contiene a sí misma agota la pila
+			// con una clave que se contiene a sí misma agota la pila
 			throw new ConfigException("YAML inválido en " + file + ": " + problem(e));
 		}
 	}
@@ -89,7 +88,7 @@ final class StrictYaml {
 			case DuplicateKeyException duplicate -> duplicate.getProblem();
 			case MarkedYAMLException reference -> "alias o etiqueta no válidos";
 			case ReaderException reader -> "contiene caracteres no admitidos";
-			default -> "un valor no encaja con su etiqueta , o el archivo es demasiado grande o no es UTF-8";
+			default -> "un valor no encaja con su etiqueta, o el archivo es demasiado grande o no es UTF-8";
 		};
 	}
 }

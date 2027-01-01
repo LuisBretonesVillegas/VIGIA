@@ -81,8 +81,7 @@ El inicio se guarda en `job_watch`, con una marca `retired`. Así se distinguen 
 
 Aparte, un inicio que quedó en el futuro se corrige a la hora actual.
 
-**Falta para "Encender":** al arrancar, antes de comprobar nada, debe llamar a `retireMissing` con los ids
-del YAML. Sin esa llamada nada se marca como retirado, y un trabajo que vuelve parecería un reinicio.
+Al arrancar, antes de comprobar nada, se retiran los que no están en el YAML (ver "Trabajos retirados").
 Vigía tiene que arrancar al menos una vez sin el trabajo: si se quita y se repone sin arrancar entre
 medias, cuenta como reinicio. Cambiar el `id` lo convierte en otro trabajo.
 
@@ -212,6 +211,30 @@ Aprobado por Luis el 2026-12-31. Decidido por Claude el 2026-12-31 y el 2027-01-
 **Límite conocido:** las demás claves extra de un check se ignoran, como en la v1. Un `Jobs:` o `trabajos:` mal escrito
 y además con sangría de más no da error.
 
+### Trabajos retirados
+
+Al arrancar, con el YAML ya validado entero, Vigía retira los trabajos guardados que no están en él y manda un ⚠️ con
+la lista. Sin sección `jobs` los retira todos. Cada uno sale también en el log. Con un YAML inválido no toca la base.
+
+La retirada y el aviso pendiente se guardan en la misma sentencia, en `job_watch.unreported_retirement` (V6). La marca
+se borra después de enviar el aviso, así que un corte no lo pierde; si Vigía muere entre enviar y borrar, se repite.
+Nombra 20 trabajos como mucho, dice siempre cuántos son y se intenta cada minuto.
+
+Retirado y repuesto antes de poder avisar:
+
+- El aviso sale igual, con la hora de la retirada y "ya se vigila otra vez".
+- Si pasa varias veces, sale **solo la retirada más reciente**. Las anteriores quedan en el log.
+- Una retirada más nueva que la avisada no se borra: la marca se quita solo si conserva la hora que se leyó.
+
+**Volver a la versión anterior con la base en V6:** arranca, probado el 2027-01-01 con el código del commit 9838bf0.
+Flyway solo avisa en el log de que la base es más nueva. No hay que deshacer la migración. Mientras funcione esa
+versión, las retiradas no se avisan.
+
+Un arranque con el YAML equivocado retira trabajos de verdad: el ⚠️ es la señal. Al reponerlos empiezan de cero.
+
+Aprobado por Luis el 2026-12-31. Decidido por Claude el 2027-01-01, pendiente de que Luis lo revise: el tope de 20 y el
+texto "ya se vigila otra vez".
+
 ### Pendiente para "Encender"
 
 Los trabajos en el YAML y la conexión del vigilante al arranque.
@@ -220,10 +243,6 @@ Los trabajos en el YAML y la conexión del vigilante al arranque.
 
 - Si un trabajo no se puede comprobar durante un tiempo, aunque la sonda de la base vaya bien, tiene que avisar. Lo
   decide el propio vigilante del trabajo, en su hilo y sin señales cruzadas. Si no, sería un fallo silencioso.
-- Si al arrancar falta un trabajo que antes se vigilaba, Vigía manda un aviso por Telegram diciendo cuáles ha
-  dejado de vigilar. Nunca en silencio.
-- La llamada a `retireMissing` al arrancar, solo con el YAML ya validado entero y registrando a quién retira. Un
-  arranque con el YAML equivocado olvida los plazos vencidos. Por decidir: si cero trabajos es un error.
 
 Además, los errores de la base se registran con `DatabaseErrors.describe`: su mensaje puede llevar datos.
 

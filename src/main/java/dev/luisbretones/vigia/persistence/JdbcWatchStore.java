@@ -10,12 +10,18 @@ import java.util.Objects;
 
 import javax.sql.DataSource;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import dev.luisbretones.vigia.job.JobWatchStore;
+import dev.luisbretones.vigia.job.Retirement;
+import dev.luisbretones.vigia.job.RetirementStore;
 
 /** Inicio de vigilancia en la tabla job_watch de PostgreSQL. */
-public final class JdbcWatchStore implements JobWatchStore {
+public final class JdbcWatchStore implements JobWatchStore, RetirementStore {
+
+	private static final Logger log = LoggerFactory.getLogger(JdbcWatchStore.class);
 
 	private final JdbcTemplate jdbc;
 
@@ -54,15 +60,40 @@ public final class JdbcWatchStore implements JobWatchStore {
 		if (declaredIds.stream().anyMatch(Objects::isNull)) {
 			throw new IllegalArgumentException("Hay un id nulo en la lista de trabajos");
 		}
-		// una sola sentencia: nadie queda retirado con su estado viejo
-		jdbc.update("""
+		// una sola sentencia: nadie queda retirado con su estado viejo o sin aviso
+		List<String> retired = jdbc.query("""
 				WITH newly_retired AS (
-					UPDATE job_watch SET retired = true
+					UPDATE job_watch SET retired = true, unreported_retirement = now()
 					WHERE job_id <> ALL (?) AND NOT retired
-					RETURNING job_id)
-				UPDATE job_state SET status = 'UP', pending_alert = NULL, last_success = NULL, updated_at = now()
-				FROM newly_retired WHERE job_state.job_id = newly_retired.job_id
-				""", statement -> statement.setArray(1,
-				statement.getConnection().createArrayOf("text", declaredIds.toArray())));
+					RETURNING job_id),
+				cleaned AS (
+					UPDATE job_state SET status = 'UP', pending_alert = NULL, last_success = NULL, updated_at = now()
+					FROM newly_retired WHERE job_state.job_id = newly_retired.job_id)
+				SELECT job_id FROM newly_retired
+				""",
+				statement -> statement.setArray(1,
+						statement.getConnection().createArrayOf("text", declaredIds.toArray())),
+				(row, n) -> row.getString(1));
+		retired.forEach(jobId -> log.warn("trabajo retirado, ya no está en el checks.yml: {}", jobId));
+	}
+
+	@Override
+	public List<Retirement> unreported() {
+		return jdbc.query("""
+				SELECT job_id, unreported_retirement, NOT retired FROM job_watch
+				WHERE unreported_retirement IS NOT NULL ORDER BY unreported_retirement, job_id
+				""", (row, n) -> new Retirement(row.getString(1), row.getObject(2, OffsetDateTime.class).toInstant(),
+				row.getBoolean(3)));
+	}
+
+	@Override
+	public void markReported(List<Retirement> reported) {
+		jdbc.batchUpdate("""
+				UPDATE job_watch SET unreported_retirement = NULL
+				WHERE job_id = ? AND unreported_retirement = ?
+				""", reported, Math.max(1, reported.size()), (statement, retirement) -> {
+			statement.setString(1, retirement.jobId());
+			statement.setObject(2, OffsetDateTime.ofInstant(retirement.at(), ZoneOffset.UTC));
+		});
 	}
 }
