@@ -17,6 +17,7 @@ import org.springframework.boot.test.system.OutputCaptureExtension;
 
 import dev.luisbretones.vigia.alert.AlertException;
 import dev.luisbretones.vigia.alert.AlertNotifier;
+import dev.luisbretones.vigia.persistence.OutdatedDatabaseException;
 import dev.luisbretones.vigia.support.MutableClock;
 import dev.luisbretones.vigia.support.RecordingNotifier;
 
@@ -273,5 +274,99 @@ class DatabaseWaiterTest {
 
 		assertThat(notifier.delivered).hasSize(2);
 		assertThat(notifier.delivered).noneMatch(message -> message.contains(SECRETO));
+	}
+
+	private static final String ATRASADA = "🔴 Vigía no está vigilando: su base de datos no está en la versión que"
+			+ " necesita. Ejecuta: systemctl start vigia-migrate";
+	private static final String CAIDA = "🔴 Vigía no está vigilando: no puede usar su base de datos. Sigue"
+			+ " reintentando.";
+	private static final String VUELVE = "🟢 Vigía vuelve a vigilar: la base de datos ya responde.";
+
+	/** Un intento por letra: C caída, A atrasada. Acabadas las letras, responde. */
+	private Runnable sequence(String causes, List<List<String>> deliveredBeforeEachAttempt) {
+		return () -> {
+			deliveredBeforeEachAttempt.add(List.copyOf(notifier.delivered));
+			if (attempts++ < causes.length()) {
+				if (causes.charAt(attempts - 1) == 'A') {
+					throw new OutdatedDatabaseException();
+				}
+				throw new IllegalStateException("base de datos no disponible");
+			}
+		};
+	}
+
+	@Test
+	void conLaBaseAtrasadaAvisaAlMinutoConLaOrdenYSeRecuperaConUnSoloVerde() {
+		List<List<String>> before = new ArrayList<>();
+
+		waiter().await(sequence("A".repeat(60), before));
+
+		// el intento 7 empieza en el segundo 60: antes no había salido nada
+		assertThat(before.get(6)).isEmpty();
+		assertThat(before.get(7)).containsExactly(ATRASADA);
+		assertThat(notifier.delivered).containsExactly(ATRASADA, VUELVE);
+	}
+
+	@Test
+	void conLaBaseAtrasadaMenosDeUnMinutoNoAvisa() {
+		waiter().await(sequence("AAAAAA", new ArrayList<>()));
+
+		assertThat(notifier.attempts).isEmpty();
+	}
+
+	@Test
+	void siTrasLaCaidaAvisadaVuelveAtrasadaAvisaSinEsperarOtroMinuto() {
+		List<List<String>> before = new ArrayList<>();
+
+		waiter().await(sequence("CCCCCCCCAA", before));
+
+		assertThat(before.get(8)).containsExactly(CAIDA);
+		assertThat(before.get(9)).containsExactly(CAIDA, ATRASADA);
+		assertThat(notifier.delivered).containsExactly(CAIDA, ATRASADA, VUELVE);
+	}
+
+	@Test
+	void siLasCausasSeAlternanNoSeRepiteNingunAviso() {
+		waiter().await(sequence("CCCCCCC" + "AC".repeat(30), new ArrayList<>()));
+
+		assertThat(notifier.delivered).containsExactly(CAIDA, ATRASADA, VUELVE);
+	}
+
+	@Test
+	void siEmpiezaAtrasadaYSeAlternaNingunAvisoSeRepite() {
+		waiter().await(sequence("AAAAAAA" + "CA".repeat(30), new ArrayList<>()));
+
+		assertThat(notifier.delivered).startsWith(ATRASADA).endsWith(VUELVE).doesNotHaveDuplicates()
+				.isSubsetOf(ATRASADA, CAIDA, VUELVE);
+	}
+
+	@Test
+	void siLaCausaCambiaAntesDelMinutoSoloAvisaDeLaActual() {
+		waiter().await(sequence("CCCAAAAA", new ArrayList<>()));
+
+		assertThat(notifier.delivered).containsExactly(ATRASADA, VUELVE);
+	}
+
+	@Test
+	void siElAvisoDeBaseAtrasadaFallaLoReintenta() {
+		List<String> delivered = new ArrayList<>();
+		int[] sends = {0};
+		AlertNotifier failsOnce = message -> {
+			if (sends[0]++ == 0) {
+				throw new AlertException("Telegram caído (simulado)");
+			}
+			delivered.add(message);
+		};
+
+		new DatabaseWaiter(failsOnce, clock, this::sleep).await(sequence("A".repeat(10), new ArrayList<>()));
+
+		assertThat(delivered).containsExactly(ATRASADA, VUELVE);
+	}
+
+	@Test
+	void cadaIntentoConLaBaseAtrasadaDejaLaOrdenEnElLog(CapturedOutput output) {
+		waiter().await(sequence("AAA", new ArrayList<>()));
+
+		assertThat(output.getAll().lines().filter(line -> line.contains("systemctl start vigia-migrate"))).hasSize(3);
 	}
 }

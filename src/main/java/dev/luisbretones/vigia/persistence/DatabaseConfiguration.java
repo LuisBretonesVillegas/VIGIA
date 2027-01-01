@@ -10,7 +10,8 @@ import org.springframework.context.annotation.Configuration;
 class DatabaseConfiguration {
 
 	/**
-	 * Spring no migra al arrancar: lo hace VigiaRunner, que sabe esperar a la base.
+	 * Spring no migra al arrancar, y Vigía tampoco: VigiaRunner, que sabe esperar a
+	 * la base, solo valida la versión.
 	 */
 	@Bean
 	FlywayMigrationStrategy migrationStrategy() {

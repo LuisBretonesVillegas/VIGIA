@@ -1,8 +1,8 @@
 package dev.luisbretones.vigia;
 
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -10,6 +10,7 @@ import java.sql.Statement;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -21,17 +22,16 @@ import javax.sql.DataSource;
 import com.zaxxer.hikari.HikariDataSource;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
-import org.springframework.boot.flyway.autoconfigure.FlywayAutoConfiguration;
 import org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration;
 import org.springframework.boot.test.context.ConfigDataApplicationContextInitializer;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import dev.luisbretones.vigia.job.JobState;
+import dev.luisbretones.vigia.persistence.DatabaseMigration;
 import dev.luisbretones.vigia.persistence.JdbcJobStateStore;
 import dev.luisbretones.vigia.persistence.JdbcStateStore;
 import dev.luisbretones.vigia.persistence.JdbcWatchStore;
@@ -51,9 +51,6 @@ import static org.assertj.core.api.Assertions.catchThrowable;
 class DatabaseStatementTimeoutTest {
 
 	private static final Instant NOW = Instant.parse("2026-12-31T10:00:00Z");
-
-	@TempDir
-	Path tempDir;
 
 	private final ApplicationContextRunner context = new ApplicationContextRunner()
 			.withInitializer(new ConfigDataApplicationContextInitializer())
@@ -155,22 +152,31 @@ class DatabaseStatementTimeoutTest {
 
 	/** Seis segundos reales: más que el límite de las consultas de vigia_app. */
 	@Test
-	void unaMigracionLargaTerminaYNoTieneLimite() throws IOException, ClassNotFoundException {
-		Files.writeString(tempDir.resolve("V1__lenta.sql"), """
-				SELECT pg_sleep(6);
-				CREATE TABLE limite AS SELECT current_setting('statement_timeout') AS valor;
-				""");
+	void unaMigracionQueEsperaMasQueElLimiteTerminaIgual() throws Exception {
 		TestPostgres database = TestPostgres.emptyDatabase();
+		Flyway.configure().dataSource(database.owner()).target("6").load().migrate();
+		ByteArrayOutputStream out = new ByteArrayOutputStream();
+		ByteArrayOutputStream err = new ByteArrayOutputStream();
+		Map<String, String> environment = Map.of("VIGIA_DB_URL", database.url(), "VIGIA_DB_MIGRATION_PASSWORD",
+				TestPostgres.OWNER_PASSWORD);
 
-		connectedTo(database, database.url()).withConfiguration(AutoConfigurations.of(FlywayAutoConfiguration.class))
-				// no es pública y es la que da a Flyway su propia conexión
-				.withUserConfiguration(Class.forName("dev.luisbretones.vigia.persistence.DatabaseConfiguration"))
-				.withPropertyValues("spring.flyway.locations=filesystem:" + tempDir).run(started -> {
-					assertThat(started.getBean(Flyway.class).migrate().migrationsExecuted).isEqualTo(1);
+		try (Connection lock = database.owner().getConnection();
+				Statement sql = lock.createStatement();
+				ExecutorService holder = Executors.newSingleThreadExecutor()) {
+			lock.setAutoCommit(false);
+			sql.execute("LOCK TABLE flyway_schema_history IN ACCESS EXCLUSIVE MODE");
+			Future<?> released = holder.submit(() -> {
+				sql.execute("SELECT pg_sleep(6)");
+				lock.commit();
+				return null;
+			});
 
-					assertThat(
-							new JdbcTemplate(database.owner()).queryForObject("SELECT valor FROM limite", String.class))
-							.isEqualTo("0");
-				});
+			int code = DatabaseMigration.run(environment, new PrintStream(out, true, StandardCharsets.UTF_8),
+					new PrintStream(err, true, StandardCharsets.UTF_8));
+
+			released.get(10, TimeUnit.SECONDS);
+			assertThat(code).as(err.toString(StandardCharsets.UTF_8)).isZero();
+			assertThat(out.toString(StandardCharsets.UTF_8)).contains("1 migraciones aplicadas");
+		}
 	}
 }

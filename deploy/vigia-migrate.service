@@ -1,0 +1,13 @@
+# Migración de la base de Vigía. Destino: /etc/systemd/system/vigia-migrate.service
+# en el LXC. Se lanza a mano en cada actualización: systemctl start vigia-migrate
+# No arranca sola: por eso no tiene sección [Install].
+[Unit]
+Description=Vigia database migration
+After=postgresql.service
+
+[Service]
+Type=oneshot
+DynamicUser=yes
+EnvironmentFile=/etc/vigia/migrate.env
+ExecStart=/usr/bin/java -jar /opt/vigia/vigia.jar --vigia.migrate
+TimeoutStartSec=10min

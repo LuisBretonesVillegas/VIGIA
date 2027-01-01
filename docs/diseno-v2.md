@@ -54,7 +54,7 @@ No se divide más. Cada commit lleva tests primero, suite completa y `seguridad`
 
 | Paso | Commits | Estado |
 |---|---|---|
-| Sacar la clave | 1. Modo `--vigia.migrate` y migración V7. 2. Vigía valida la versión sin `vigia_owner`; unidad y `env.example` | Pendiente |
+| Sacar la clave | 1. Modo `--vigia.migrate` y migración V7. 2. Vigía valida la versión sin `vigia_owner`; unidad y `env.example` | Hecho |
 | El fallo avisa | 3. Un `fail` da 🔴 en la pasada siguiente | Pendiente |
 | Abrir la puerta | 4. Tokens en el YAML. 5. Servidor TLS, contrato y límites, sin conectar. 6. Conectarlo y quitar el bloqueo | Pendiente |
 | Volcados | 7. Script común de aviso y volcados de PostgreSQL y MariaDB. 8. Guía y cierre | Pendiente |
@@ -179,6 +179,8 @@ El proceso que escucha en la red no puede cambiar tablas. Migrar es otra orden d
 
 - **`--vigia.migrate`** migra y termina. No vigila, no lee el YAML ni usa Telegram. Solo escribe cuántas migraciones ha
   aplicado o un error sin la URL ni la clave. Termina distinto de 0 ante cualquier fallo.
+- `VIGIA_DB_URL` tiene que ser `jdbc:postgresql://servidor:puerto/base` (el puerto es opcional). Otra forma se rechaza sin
+  copiarla: con un puerto mal escrito, el driver lo copiaba en su log.
 - Lo lanza Luis en cada actualización con `systemctl start vigia-migrate`. Esa unidad no arranca sola. Su clave va en
   `/etc/vigia/migrate.env` (root, 600) y usa otro usuario (`DynamicUser`, por probar en el LXC). Descartado migrar en cada
   arranque con `ExecStartPre`: la clave se usaría siempre.
@@ -190,6 +192,16 @@ El proceso que escucha en la red no puede cambiar tablas. Migrar es otra orden d
 | Vacía, atrasada o con migraciones distintas | No vigila. Reintenta cada 10 s y al minuto manda un 🔴 con la orden que hay que ejecutar. Al migrar, sigue sola |
 | No responde | Igual, con el aviso de base caída |
 | `VIGIA_DB_MIGRATION_PASSWORD` sigue en su entorno | No arranca y dice de dónde quitarla |
+
+Cada causa avisa una vez como mucho. Si la base estaba caída y vuelve atrasada, sale también el aviso con la orden.
+`systemctl start vigia-migrate` se corta a los 10 minutos. La unidad no se ha probado con systemd: se hará al instalar.
+
+Límites conocidos:
+
+- Vigía solo rechaza esa variable. Si en `/etc/vigia/env` se pone `vigia_owner` en `VIGIA_DB_USER` o en `SPRING_FLYWAY_USER`, lo
+  usaría. Las plantillas no lo hacen.
+- Si a `vigia_app` le falta permiso para conectar, el 🔴 también manda migrar y eso no lo arregla: revisar los `GRANT` de
+  `deploy/env.example`.
 
 ### Un `fail` avisa
 
@@ -314,9 +326,9 @@ agotar las conexiones, y Vigía no podía reconectar al reiniciar.
 
 - **Un solo sitio:** `connection-init-sql` en `application.properties`. Se ejecuta al abrir cada conexión, así que
   `VIGIA_DB_URL` no puede quitarlo. Puesto como `options` del pool, unas `options` en la URL lo borraban sin avisar.
-- **Las migraciones no lo tienen:** van con `vigia_owner` por otra conexión, y cortarlas a medias sería peor. A cambio,
-  una migración que espera un bloqueo deja una sesión en cada reintento del arranque. Por eso, la que altere una tabla
-  existente empieza con su propio `SET LOCAL lock_timeout`, que limita la espera y no la duración.
+- **Las migraciones no lo tienen:** van con `vigia_owner` en otra orden (`--vigia.migrate`), y cortarlas a medias sería peor.
+  Solo las corta el socket a los 10 s sin respuesta, y la sesión puede quedarse esperando un bloqueo. Por eso, la que
+  altere una tabla existente empieza con su propio `SET LOCAL lock_timeout`, que limita la espera y no la duración.
 - La sonda conserva además su límite propio de 5 s, que ya tenía su test.
 
 ### Resultados contradictorios
@@ -440,6 +452,9 @@ Guía única. Vale para pasar **de la v1 directamente a la 2.1**: la 2.0 no est�
    `vigia_owner` **solo** en `/etc/vigia/migrate.env`.
 6. **Instalar:** cambiar el jar, copiar `vigia.service` y `vigia-migrate.service` a `/etc/systemd/system/` y ejecutar
    `systemctl daemon-reload`.
+   **El jar y su carpeta son de root:** `chown root:root /opt/vigia /opt/vigia/vigia.jar`, con permisos 755 y 644. Si `vigia`
+   pudiera cambiar el jar, recibiría la clave de `vigia_owner` al migrar. Comprobarlo: `sudo -u vigia test -w /opt/vigia` y
+   lo mismo con el jar tienen que fallar los dos.
 7. **Migrar:** `systemctl start vigia-migrate`. Si falla, `journalctl -u vigia-migrate -n 20` dice por qué. No seguir
    hasta que termine bien.
 8. **Arrancar sin trabajos:** `systemctl start vigia`. Mirar que `systemctl status vigia` esté en marcha y que

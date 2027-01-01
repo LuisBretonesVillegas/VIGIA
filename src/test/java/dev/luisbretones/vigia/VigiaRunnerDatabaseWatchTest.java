@@ -57,7 +57,7 @@ class VigiaRunnerDatabaseWatchTest {
 				    interval_seconds: 3600
 				    failures_before_alert: 3
 				""");
-		TestPostgres database = TestPostgres.emptyDatabase();
+		TestPostgres database = TestPostgres.migratedDatabase();
 		// rota, la conexión se sigue obteniendo y soltando bien: solo fallan las
 		// consultas
 		DelegatingDataSource app = new DelegatingDataSource(database.app()) {
@@ -67,7 +67,7 @@ class VigiaRunnerDatabaseWatchTest {
 			}
 		};
 		VigiaRunner runner = new VigiaRunner(new MockEnvironment().withProperty("vigia.config", config.toString()),
-				Flyway.configure().dataSource(database.owner()).load(), app);
+				Flyway.configure().dataSource(database.app()).load(), app);
 		List<Object> checkExecutors = new ArrayList<>();
 
 		try (MockedConstruction<CheckScheduler> schedulers = mockConstruction(CheckScheduler.class,

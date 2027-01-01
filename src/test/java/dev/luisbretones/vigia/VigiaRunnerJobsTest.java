@@ -36,7 +36,7 @@ class VigiaRunnerJobsTest {
 		runner.destroy();
 	}
 
-	private void prepare(String jobs) throws IOException {
+	private void prepare(TestPostgres base, String jobs) throws IOException {
 		Path config = Files.writeString(tempDir.resolve("checks.yml"), """
 				checks:
 				  - name: web
@@ -45,9 +45,9 @@ class VigiaRunnerJobsTest {
 				    interval_seconds: 3600
 				    failures_before_alert: 3
 				""" + jobs);
-		database = TestPostgres.emptyDatabase();
+		database = base;
 		runner = new VigiaRunner(new MockEnvironment().withProperty("vigia.config", config.toString()),
-				Flyway.configure().dataSource(database.owner()).load(), new DelegatingDataSource(database.app()) {
+				Flyway.configure().dataSource(database.app()).load(), new DelegatingDataSource(database.app()) {
 					@Override
 					public Connection getConnection() throws SQLException {
 						connections.incrementAndGet();
@@ -58,7 +58,7 @@ class VigiaRunnerJobsTest {
 
 	@Test
 	void conUnTrabajoNoArrancaYNoTocaLaBase() throws IOException {
-		prepare("""
+		prepare(TestPostgres.emptyDatabase(), """
 				jobs:
 				  - id: dump-documentos
 				    schedule: "0 2 * * *"
@@ -75,7 +75,7 @@ class VigiaRunnerJobsTest {
 
 	@Test
 	void conLaListaDeTrabajosVaciaArrancaNormal() throws IOException {
-		prepare("jobs: []\n");
+		prepare(TestPostgres.migratedDatabase(), "jobs: []\n");
 
 		assertThatCode(() -> runner.run(new DefaultApplicationArguments())).doesNotThrowAnyException();
 

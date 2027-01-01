@@ -99,7 +99,7 @@ class VigiaRunnerJobsWithoutApiTest {
 				return super.getConnection();
 			}
 		};
-		VigiaRunner runner = new VigiaRunner(environment, Flyway.configure().dataSource(database.owner()).load(), app);
+		VigiaRunner runner = new VigiaRunner(environment, Flyway.configure().dataSource(database.app()).load(), app);
 		runners.add(runner);
 		return runner;
 	}

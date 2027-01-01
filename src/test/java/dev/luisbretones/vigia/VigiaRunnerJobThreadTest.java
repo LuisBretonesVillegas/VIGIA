@@ -82,8 +82,8 @@ class VigiaRunnerJobThreadTest {
 				    interval_seconds: 3600
 				    failures_before_alert: 3
 				""");
-		TestPostgres database = TestPostgres.emptyDatabase();
+		TestPostgres database = TestPostgres.migratedDatabase();
 		return new VigiaRunner(new MockEnvironment().withProperty("vigia.config", config.toString()),
-				Flyway.configure().dataSource(database.owner()).load(), database.app());
+				Flyway.configure().dataSource(database.app()).load(), database.app());
 	}
 }

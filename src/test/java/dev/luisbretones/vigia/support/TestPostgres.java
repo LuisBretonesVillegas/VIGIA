@@ -79,8 +79,7 @@ public final class TestPostgres {
 	}
 
 	public static Map<String, String> environment(String url) {
-		return Map.of("VIGIA_DB_URL", url, "VIGIA_DB_USER", APP, "VIGIA_DB_PASSWORD", APP_PASSWORD,
-				"VIGIA_DB_MIGRATION_USER", OWNER, "VIGIA_DB_MIGRATION_PASSWORD", OWNER_PASSWORD);
+		return Map.of("VIGIA_DB_URL", url, "VIGIA_DB_USER", APP, "VIGIA_DB_PASSWORD", APP_PASSWORD);
 	}
 
 	public boolean hasTable(String table) {

@@ -1,0 +1,6 @@
+# Plantilla de las claves de migración. Destino: /etc/vigia/migrate.env en el
+# LXC 109, con chmod 600 y owner root:root. Los valores reales NUNCA entran en el
+# repo. Solo lo lee vigia-migrate.service: Vigía no debe recibir esta clave.
+VIGIA_DB_URL=jdbc:postgresql://localhost:5432/vigia
+VIGIA_DB_MIGRATION_USER=vigia_owner
+VIGIA_DB_MIGRATION_PASSWORD=contrasena_de_vigia_owner

@@ -28,6 +28,7 @@ import dev.luisbretones.vigia.job.JobDeadlineCheck;
 import dev.luisbretones.vigia.job.JobDefinition;
 import dev.luisbretones.vigia.job.JobState;
 import dev.luisbretones.vigia.job.JobStateStore;
+import dev.luisbretones.vigia.persistence.DatabaseVersion;
 import dev.luisbretones.vigia.persistence.JdbcDatabaseProbe;
 import dev.luisbretones.vigia.persistence.JdbcJobStateStore;
 import dev.luisbretones.vigia.persistence.JdbcRunStore;
@@ -79,6 +80,7 @@ class VigiaRunner implements ApplicationRunner, DisposableBean {
 		// lo que esperar a la base no arregla debe fallar antes de esperarla
 		definitions.forEach(CheckFactory::create);
 		rejectCredentialsInDatabaseUrl();
+		rejectMigrationPassword();
 		List<String> names = definitions.stream().map(CheckDefinition::name).toList();
 		AlertNotifier notifier = buildNotifier();
 		StateStore store = new JdbcStateStore(dataSource);
@@ -88,7 +90,7 @@ class VigiaRunner implements ApplicationRunner, DisposableBean {
 		Map<String, SavedState> saved = new HashMap<>();
 		Map<String, JobState> savedJobs = new HashMap<>();
 		new DatabaseWaiter(notifier, Clock.systemUTC(), Thread::sleep).await(() -> {
-			flyway.migrate();
+			DatabaseVersion.check(flyway);
 			store.resetMissing(names);
 			saved.putAll(store.loadAll());
 			watchStore.retireMissing(jobIds);
@@ -109,6 +111,22 @@ class VigiaRunner implements ApplicationRunner, DisposableBean {
 		if (url.contains("@")) {
 			throw new IllegalStateException("VIGIA_DB_URL no puede llevar usuario ni contraseña:"
 					+ " van en VIGIA_DB_USER y VIGIA_DB_PASSWORD");
+		}
+	}
+
+	/** El proceso que vigila no debe tener la clave que cambia las tablas. */
+	private void rejectMigrationPassword() {
+		boolean present;
+		try {
+			String password = environment.getProperty("VIGIA_DB_MIGRATION_PASSWORD");
+			present = password != null && !password.isBlank();
+		} catch (IllegalArgumentException e) {
+			// contiene "${": está definida. Sin la causa: su mensaje lleva el valor
+			present = true;
+		}
+		if (present) {
+			throw new IllegalStateException("VIGIA_DB_MIGRATION_PASSWORD no puede estar en el entorno de Vigía:"
+					+ " quítala de /etc/vigia/env. Va solo en /etc/vigia/migrate.env");
 		}
 	}
 

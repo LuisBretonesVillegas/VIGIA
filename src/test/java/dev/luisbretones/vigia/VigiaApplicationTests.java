@@ -12,7 +12,7 @@ class VigiaApplicationTests {
 
 	@DynamicPropertySource
 	static void baseDeDatos(DynamicPropertyRegistry registry) {
-		TestPostgres.emptyDatabase().environment().forEach((name, value) -> registry.add(name, () -> value));
+		TestPostgres.migratedDatabase().environment().forEach((name, value) -> registry.add(name, () -> value));
 	}
 
 	@Test

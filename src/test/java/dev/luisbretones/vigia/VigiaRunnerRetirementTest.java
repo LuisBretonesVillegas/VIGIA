@@ -81,7 +81,7 @@ class VigiaRunnerRetirementTest {
 	private VigiaRunner runner(String yaml, DataSource app) throws IOException {
 		Path config = Files.writeString(tempDir.resolve("checks.yml"), yaml);
 		VigiaRunner runner = new VigiaRunner(new MockEnvironment().withProperty("vigia.config", config.toString()),
-				Flyway.configure().dataSource(database.owner()).load(), app);
+				Flyway.configure().dataSource(database.app()).load(), app);
 		runners.add(runner);
 		return runner;
 	}

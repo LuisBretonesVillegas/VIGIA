@@ -48,9 +48,9 @@ class VigiaRunnerLifecycleTest {
 				    interval_seconds: 1
 				    failures_before_alert: 3
 				""".formatted(web.getAddress().getPort()));
-		TestPostgres database = TestPostgres.emptyDatabase();
+		TestPostgres database = TestPostgres.migratedDatabase();
 		runner = new VigiaRunner(new MockEnvironment().withProperty("vigia.config", config.toString()),
-				Flyway.configure().dataSource(database.owner()).load(), database.app());
+				Flyway.configure().dataSource(database.app()).load(), database.app());
 	}
 
 	@AfterEach
