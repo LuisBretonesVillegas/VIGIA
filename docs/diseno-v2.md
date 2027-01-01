@@ -56,7 +56,7 @@ No se divide más. Cada commit lleva tests primero, suite completa y `seguridad`
 |---|---|---|
 | Sacar la clave | 1. Modo `--vigia.migrate` y migración V7. 2. Vigía valida la versión sin `vigia_owner`; unidad y `env.example` | Hecho |
 | El fallo avisa | 3. Un `fail` da 🔴 en la pasada siguiente | Hecho |
-| Abrir la puerta | 4. Tokens en el YAML. 5. Servidor TLS, contrato y límites, sin conectar. 6. Conectarlo y quitar el bloqueo | 4 hecho |
+| Abrir la puerta | 4. Tokens en el YAML. 5. Servidor TLS, contrato y límites, sin conectar. 6. Conectarlo y quitar el bloqueo | 4 y 5 hechos |
 | Volcados | 7. Script común de aviso y volcados de PostgreSQL y MariaDB. 8. Guía y cierre | Pendiente |
 
 `rompedor` da una sola vuelta, **al final del commit 6**: el riesgo está en la API. Da otra solo si encuentra algo grave.
@@ -85,6 +85,8 @@ Al segundo fallo grave en el mismo sitio, se para y se simplifica. Los volcados 
 - **TLS siempre**, sin opción de HTTP: en claro, quien escuche la red roba el token y da por buena una copia rota. El
   certificado es propio, en PEM, y se lee con `PemSslStoreBundle` de Spring Boot. Descartado Caddy delante: el tramo
   entre Caddy y Vigía iría en claro si están en contenedores distintos.
+- Al arrancar se comprueba que la clave es la de ese certificado. Uno caducado arranca y lo dice el log: no arrancar
+  dejaría también los checks sin vigilar.
 
 | Configuración | Qué hace Vigía |
 |---|---|
@@ -146,20 +148,44 @@ obligatorios, una vez cada uno y sin ninguno más. Descartado JSON: exige otra l
 
 ### Límites de la API
 
-- 5 s por petición, 32 conexiones, 4 hilos propios y una cola de 16.
+- 5 s para recibir la petición, 30 s para responderla, cabeceras de 8 KB, 32 conexiones, 4 hilos propios y una cola de 16.
+  Cada respuesta cierra su conexión. Los 30 s cuentan la espera del guardado: con 5, el 503 no llegaría a salir.
 - 30 peticiones por minuto por IP, antes de mirar el token, y 10 por trabajo, después. Cuentan las repeticiones. La
   memoria de IP tiene un tope. Los 401 dejan una línea de log por minuto como mucho, con cuántos han sido.
 - **Un solo guardado a la vez**, con su conexión: el pool pasa de 4 a 5. Si sigue ocupado a los 5 s, responde 503.
 - El error de la base va al log con `DatabaseErrors.describe`, nunca a la respuesta.
+- **Al parar**, no empieza ningún guardado nuevo y el que esté a medias termina y responde, con 20 s como mucho.
 
 Límites conocidos:
 
 - Un equipo de la red puede saturar la API. Causa falsos 🔴, nunca un silencio, y no frena los checks.
 - Un aviso reintentado justo después de la siguiente hora prevista cuenta como el de esa hora.
 - Si el certificado caduca, los trabajos no pueden avisar y sale 🔴.
-- **A decidir en el commit 5:** manda la hora de llegada. Si una ejecución acaba bien y recibe un 503, la siguiente falla y se
-  guarda, y después entra el reintento de la primera, ese éxito viejo tapa el `fail`. Hacen falta dos ejecuciones en 15
-  minutos. Se acepta como límite o se ordena por `finished_at`.
+- Un cuerpo de más de unos 64 KB se corta sin que el 413 llegue siempre. No se guarda.
+- Las peticiones que el JDK no entiende reciben su propio 400, sin pasar por el límite por IP. No llegan al token.
+- El límite cuenta por minutos fijos: entre el final de uno y el principio de otro caben dos tandas seguidas.
+- Con 1024 IP distintas en un minuto, una nueva recibe un 429 hasta el siguiente. Es el tope de la memoria.
+
+### Avisos que llegan cambiados de orden (commit 5)
+
+Decidido por Claude el 2027-01-02, pendiente de que Luis lo revise. Una ejecución acaba bien y recibe un 503, la siguiente
+falla y se guarda, y después entra el reintento de la primera: ese éxito viejo no puede tapar el fallo.
+
+- **Manda la hora de fin**, que se guarda en `job_run.finished_at` (V8). Solo se compara con las del mismo trabajo, que salen
+  del mismo reloj. Por eso da igual que ese reloj y el de Vigía difieran: una copia buena posterior recupera siempre.
+- **Un éxito que terminó antes que un fallo ya guardado, o en el mismo segundo, se guarda y se descarta** en la misma
+  sentencia, en `job_run_discarded`, que ya existía. Responde 204: reintentarlo no cambiaría nada. Queda en el log.
+- **Al revés, igual:** un fallo viejo que llega después de una copia buena posterior no cuenta. Si no, daría un 🔴 que esa
+  copia ya no podría quitar. Con la misma hora, manda el fallo.
+- El plazo sigue contando desde la hora de llegada.
+- **Descartado:** comparar con la hora de llegada del fallo (son dos relojes, y unos segundos de diferencia impedirían
+  recuperarse o dejarían pasar el éxito viejo), ordenar todo por `finished_at` (el plazo dependería de un reloj ajeno) y
+  rechazar el éxito viejo con un error (el script reintentaría 10 minutos para nada).
+
+Límite conocido: si el reloj del equipo de la copia se atrasa entre dos ejecuciones más de lo que las separa, se toman por
+cambiadas de orden. Con copias diarias no pasa. Si se relanza a mano justo después de corregir el reloj, una copia buena
+puede no recuperar o un fallo puede no avisar hasta la ejecución siguiente.
+Lo mismo pasa si se atrasa el reloj de Vigía, porque entre los avisos que cuentan manda la hora de llegada.
 
 ### Conectar (commit 6)
 

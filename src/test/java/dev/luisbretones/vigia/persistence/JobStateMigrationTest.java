@@ -53,7 +53,7 @@ class JobStateMigrationTest {
 				+ " VALUES ('web', 'DOWN', 'aviso', now())");
 		execute(old.app(), "INSERT INTO job_watch (job_id, watched_since) VALUES ('dump', now())");
 
-		assertThat(old.migrate()).isEqualTo(4);
+		assertThat(old.migrate()).isEqualTo(5);
 
 		assertThat(old.hasTable("job_state")).isTrue();
 		assertThat(old.row("web")).isEqualTo(new SavedState(ServiceStatus.DOWN, "aviso"));

@@ -45,8 +45,8 @@ class JobReadingTest {
 		JdbcRunStore real = runs(database, now);
 		RunStore recording = new RunStore() {
 			@Override
-			public SaveResult save(String jobId, UUID runId, RunOutcome outcome) {
-				return real.save(jobId, runId, outcome);
+			public SaveResult save(String jobId, UUID runId, RunOutcome outcome, Instant finishedAt) {
+				return real.save(jobId, runId, outcome, finishedAt);
 			}
 
 			@Override

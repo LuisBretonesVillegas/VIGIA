@@ -52,11 +52,11 @@ class RunReceiverTest extends JobTaskFixture {
 		JobStateStore states = stateStore();
 		RunStore breakableRuns = new RunStore() {
 			@Override
-			public SaveResult save(String jobId, UUID runId, RunOutcome outcome) {
+			public SaveResult save(String jobId, UUID runId, RunOutcome outcome, Instant finishedAt) {
 				if (runSaveError != null) {
 					throw runSaveError;
 				}
-				return runs.save(jobId, runId, outcome);
+				return runs.save(jobId, runId, outcome, finishedAt);
 			}
 
 			@Override
@@ -115,8 +115,8 @@ class RunReceiverTest extends JobTaskFixture {
 	}
 
 	private void contradiction(UUID runId) {
-		receiver.receive(runId, SUCCESS);
-		receiver.receive(runId, FAIL);
+		receiver.receive(runId, SUCCESS, clock.instant());
+		receiver.receive(runId, FAIL, clock.instant());
 	}
 
 	/** Cada aviso entregado, aunque varios vayan en un mismo mensaje. */
@@ -139,8 +139,8 @@ class RunReceiverTest extends JobTaskFixture {
 		start(job("dump", "0 2 * * *", 2));
 		task.run();
 
-		assertThat(receiver.receive(RUN, first)).isEqualTo(SaveResult.NEW);
-		assertThat(receiver.receive(RUN, second)).isEqualTo(SaveResult.REPEATED_DIFFERENT);
+		assertThat(receiver.receive(RUN, first, clock.instant())).isEqualTo(SaveResult.NEW);
+		assertThat(receiver.receive(RUN, second, clock.instant())).isEqualTo(SaveResult.REPEATED_DIFFERENT);
 		// recibir no envía: eso lo hace la pasada del vigilante
 		assertThat(notifier.attempts).isEmpty();
 		task.run();
@@ -155,10 +155,10 @@ class RunReceiverTest extends JobTaskFixture {
 	void loNuevoYLoRepetidoIgualNoAvisan(CapturedOutput output) {
 		start();
 
-		assertThat(receiver.receive(RUN, SUCCESS)).isEqualTo(SaveResult.NEW);
-		assertThat(receiver.receive(RUN, SUCCESS)).isEqualTo(SaveResult.REPEATED_SAME);
-		assertThat(receiver.receive(OTHER, FAIL)).isEqualTo(SaveResult.NEW);
-		assertThat(receiver.receive(OTHER, FAIL)).isEqualTo(SaveResult.REPEATED_SAME);
+		assertThat(receiver.receive(RUN, SUCCESS, clock.instant())).isEqualTo(SaveResult.NEW);
+		assertThat(receiver.receive(RUN, SUCCESS, clock.instant())).isEqualTo(SaveResult.REPEATED_SAME);
+		assertThat(receiver.receive(OTHER, FAIL, clock.instant())).isEqualTo(SaveResult.NEW);
+		assertThat(receiver.receive(OTHER, FAIL, clock.instant())).isEqualTo(SaveResult.REPEATED_SAME);
 		task.run();
 
 		assertThat(notifier.attempts).isEmpty();
@@ -169,16 +169,16 @@ class RunReceiverTest extends JobTaskFixture {
 	void laMismaContradiccionAvisaUnaVezAntesYDespuesDeEnviarse() {
 		start();
 		contradiction(RUN);
-		assertThat(receiver.receive(RUN, FAIL)).isEqualTo(SaveResult.REPEATED_DIFFERENT);
+		assertThat(receiver.receive(RUN, FAIL, clock.instant())).isEqualTo(SaveResult.REPEATED_DIFFERENT);
 		notifier.failing = true;
 		task.run();
-		receiver.receive(RUN, FAIL);
+		receiver.receive(RUN, FAIL, clock.instant());
 		notifier.failing = false;
 		task.run();
 		assertThat(lines()).containsExactly(aviso(RUN));
 
-		receiver.receive(RUN, FAIL);
-		assertThat(receiver.receive(RUN, SUCCESS)).isEqualTo(SaveResult.REPEATED_SAME);
+		receiver.receive(RUN, FAIL, clock.instant());
+		assertThat(receiver.receive(RUN, SUCCESS, clock.instant())).isEqualTo(SaveResult.REPEATED_SAME);
 		task.run();
 		task.run();
 
@@ -201,8 +201,8 @@ class RunReceiverTest extends JobTaskFixture {
 	void unFalloSeguidoDeUnExitoCuentaComoFalloYAvisaUnaSolaVez() {
 		start();
 		go(at("2027-06-10T02:20:00+02:00"));
-		receiver.receive(RUN, FAIL);
-		receiver.receive(RUN, SUCCESS);
+		receiver.receive(RUN, FAIL, clock.instant());
+		receiver.receive(RUN, SUCCESS, clock.instant());
 		task.run();
 
 		assertThat(lines()).containsExactly(aviso(ID, RUN, FAIL), fallo("10/06/2027 02:20"));
@@ -219,8 +219,8 @@ class RunReceiverTest extends JobTaskFixture {
 		pasadaEn(task, "2027-06-10T04:00:00+02:00");
 		go(at("2027-06-10T05:00:00+02:00"));
 
-		receiver.receive(RUN, FAIL);
-		receiver.receive(RUN, SUCCESS);
+		receiver.receive(RUN, FAIL, clock.instant());
+		receiver.receive(RUN, SUCCESS, clock.instant());
 		task.run();
 		task.run();
 
@@ -325,16 +325,16 @@ class RunReceiverTest extends JobTaskFixture {
 	@Test
 	void siGuardarLaEjecucionFallaNoHayAvisoYElReintentoFunciona() {
 		start();
-		receiver.receive(RUN, SUCCESS);
+		receiver.receive(RUN, SUCCESS, clock.instant());
 		RuntimeException error = new DataAccessResourceFailureException(SECRET);
 		runSaveError = error;
 
-		assertThatThrownBy(() -> receiver.receive(RUN, FAIL)).isSameAs(error);
+		assertThatThrownBy(() -> receiver.receive(RUN, FAIL, clock.instant())).isSameAs(error);
 		task.run();
 		assertThat(notifier.attempts).isEmpty();
 
 		runSaveError = null;
-		assertThat(receiver.receive(RUN, FAIL)).isEqualTo(SaveResult.REPEATED_DIFFERENT);
+		assertThat(receiver.receive(RUN, FAIL, clock.instant())).isEqualTo(SaveResult.REPEATED_DIFFERENT);
 		task.run();
 		assertThat(notifier.delivered).containsExactly(aviso(RUN));
 	}
@@ -427,7 +427,7 @@ class RunReceiverTest extends JobTaskFixture {
 		};
 
 		contradiction(RUN);
-		receiver.receive(RUN, FAIL);
+		receiver.receive(RUN, FAIL, clock.instant());
 		task.run();
 
 		assertThat(output.getAll().lines().filter(line -> line.contains("WARN") && line.contains(RUN.toString())))

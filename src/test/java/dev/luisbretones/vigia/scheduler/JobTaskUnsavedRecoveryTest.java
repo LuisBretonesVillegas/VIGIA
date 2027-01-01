@@ -37,8 +37,8 @@ class JobTaskUnsavedRecoveryTest extends JobTaskFixture {
 		JobStateStore states = stateStore();
 		RunStore breakableRuns = new RunStore() {
 			@Override
-			public SaveResult save(String jobId, UUID runId, RunOutcome outcome) {
-				return runs.save(jobId, runId, outcome);
+			public SaveResult save(String jobId, UUID runId, RunOutcome outcome, Instant finishedAt) {
+				return runs.save(jobId, runId, outcome, finishedAt);
 			}
 
 			@Override

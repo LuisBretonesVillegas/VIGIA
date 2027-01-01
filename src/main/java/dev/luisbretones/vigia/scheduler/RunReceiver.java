@@ -1,5 +1,6 @@
 package dev.luisbretones.vigia.scheduler;
 
+import java.time.Instant;
 import java.util.UUID;
 
 import org.slf4j.Logger;
@@ -25,8 +26,8 @@ final class RunReceiver {
 		this.watcher = watcher;
 	}
 
-	SaveResult receive(UUID runId, RunOutcome outcome) {
-		SaveResult result = store.save(job.id(), runId, outcome);
+	SaveResult receive(UUID runId, RunOutcome outcome, Instant finishedAt) {
+		SaveResult result = store.save(job.id(), runId, outcome, finishedAt);
 		if (result == SaveResult.REPEATED_DIFFERENT) {
 			// primero el aviso: un fallo del log no puede perderlo
 			watcher.reportContradiction(runId, outcome);

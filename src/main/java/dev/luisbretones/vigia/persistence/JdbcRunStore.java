@@ -6,13 +6,17 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
 import javax.sql.DataSource;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 
+import dev.luisbretones.vigia.job.JobDefinition;
 import dev.luisbretones.vigia.job.RunOutcome;
 import dev.luisbretones.vigia.job.RunStore;
 import dev.luisbretones.vigia.job.SaveResult;
@@ -22,6 +26,7 @@ import dev.luisbretones.vigia.job.SaveResult;
  */
 public final class JdbcRunStore implements RunStore {
 
+	private static final Logger log = LoggerFactory.getLogger(JdbcRunStore.class);
 	// desajuste de reloj que se tolera antes de dar un aviso por futuro
 	private static final Duration MAX_AHEAD = Duration.ofMinutes(5);
 
@@ -34,19 +39,39 @@ public final class JdbcRunStore implements RunStore {
 	}
 
 	@Override
-	public SaveResult save(String jobId, UUID runId, RunOutcome outcome) {
+	public SaveResult save(String jobId, UUID runId, RunOutcome outcome, Instant finishedAt) {
 		if (jobId == null || jobId.isEmpty() || runId == null || outcome == null) {
 			throw new IllegalArgumentException("Faltan datos de la ejecución");
 		}
 		// PostgreSQL redondea a microsegundos y podría adelantar la hora: se trunca
 		Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
-		// con dos envíos a la vez, la clave primaria deja entrar solo uno
-		int inserted = jdbc.update("""
-				INSERT INTO job_run (job_id, run_id, outcome, received_at)
-				VALUES (?, ?, ?, ?)
-				ON CONFLICT DO NOTHING
-				""", jobId, runId, outcome.name(), OffsetDateTime.ofInstant(now, ZoneOffset.UTC));
-		if (inserted == 1) {
+		OffsetDateTime finished = finishedAt == null ? null : OffsetDateTime.ofInstant(finishedAt, ZoneOffset.UTC);
+		// una sola sentencia: la que llega tarde nunca queda contando. Con dos envíos a
+		// la vez, la clave primaria deja entrar solo uno
+		List<Integer> counts = jdbc.queryForObject("""
+				WITH saved AS (
+					INSERT INTO job_run (job_id, run_id, outcome, received_at, finished_at)
+					VALUES (?, ?, ?, ?, ?)
+					ON CONFLICT DO NOTHING
+					RETURNING *),
+				late AS (
+					INSERT INTO job_run_discarded (job_id, run_id, discarded_at)
+					SELECT job_id, run_id, received_at FROM saved s
+					WHERE EXISTS (
+						SELECT 1 FROM job_run r
+						WHERE r.job_id = s.job_id AND r.outcome <> s.outcome
+						AND (r.finished_at > s.finished_at OR r.finished_at = s.finished_at AND s.outcome = 'SUCCESS')
+						AND NOT EXISTS (
+							SELECT 1 FROM job_run_discarded d WHERE d.job_id = r.job_id AND d.run_id = r.run_id))
+					RETURNING 1)
+				SELECT (SELECT count(*) FROM saved), (SELECT count(*) FROM late)
+				""", (row, n) -> List.of(row.getInt(1), row.getInt(2)), jobId, runId, outcome.name(),
+				OffsetDateTime.ofInstant(now, ZoneOffset.UTC), finished);
+		if (counts.get(0) == 1) {
+			if (counts.get(1) == 1) {
+				log.warn("trabajo {}: un {} ha llegado fuera de orden y no cuenta, otra ejecución terminó después",
+						JobDefinition.isValidId(jobId) ? jobId : "(id no válido)", outcome);
+			}
 			return SaveResult.NEW;
 		}
 		String saved = jdbc.queryForObject("SELECT outcome FROM job_run WHERE job_id = ? AND run_id = ?", String.class,

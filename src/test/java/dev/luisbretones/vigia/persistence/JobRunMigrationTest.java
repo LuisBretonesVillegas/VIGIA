@@ -57,8 +57,8 @@ class JobRunMigrationTest {
 		assertThat(new JdbcTemplate(database.owner()).queryForList(
 				"SELECT column_name || ' ' || data_type || ' ' || is_nullable FROM information_schema.columns"
 						+ " WHERE table_name = 'job_run' ORDER BY column_name",
-				String.class)).containsExactly("job_id text NO", "outcome text NO",
-						"received_at timestamp with time zone NO", "run_id uuid NO");
+				String.class)).containsExactly("finished_at timestamp with time zone YES", "job_id text NO",
+						"outcome text NO", "received_at timestamp with time zone NO", "run_id uuid NO");
 	}
 
 	@Test
@@ -68,7 +68,7 @@ class JobRunMigrationTest {
 		execute(old.app(), "INSERT INTO check_state (check_name, status, pending_alert, updated_at)"
 				+ " VALUES ('web', 'DOWN', 'aviso', now())");
 
-		assertThat(old.migrate()).isEqualTo(6);
+		assertThat(old.migrate()).isEqualTo(7);
 
 		assertThat(old.hasTable("job_run")).isTrue();
 		assertThat(old.row("web")).isEqualTo(new SavedState(ServiceStatus.DOWN, "aviso"));

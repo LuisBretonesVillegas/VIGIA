@@ -7,7 +7,19 @@ import java.util.UUID;
 /** Ejecuciones recibidas de los trabajos. */
 public interface RunStore {
 
-	SaveResult save(String jobId, UUID runId, RunOutcome outcome);
+	/**
+	 * finishedAt es la hora de fin según el equipo del trabajo. Solo se compara con
+	 * las de ese mismo trabajo: un éxito que terminó antes que un fallo ya
+	 * guardado, o a la vez, se guarda sin que cuente, y un fallo que terminó antes
+	 * que un éxito ya guardado, también. Null si no se sabe: entonces no se
+	 * compara.
+	 */
+	SaveResult save(String jobId, UUID runId, RunOutcome outcome, Instant finishedAt);
+
+	/** Una ejecución sin hora de fin conocida. */
+	default SaveResult save(String jobId, UUID runId, RunOutcome outcome) {
+		return save(jobId, runId, outcome, null);
+	}
 
 	/** El éxito más reciente de los no descartados. No mira el reloj. */
 	Optional<Instant> lastSuccess(String jobId);

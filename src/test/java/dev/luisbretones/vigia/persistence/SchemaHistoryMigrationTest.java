@@ -50,10 +50,10 @@ class SchemaHistoryMigrationTest {
 		TestPostgres database = TestPostgres.emptyDatabase();
 		Flyway.configure().dataSource(database.owner()).target("6").load().migrate();
 
-		assertThat(database.migrate()).isEqualTo(1);
+		assertThat(database.migrate()).isEqualTo(2);
 
 		assertThat(new JdbcTemplate(database.app())
-				.queryForObject("SELECT max(version::int) FROM flyway_schema_history", Integer.class)).isEqualTo(7);
+				.queryForObject("SELECT max(version::int) FROM flyway_schema_history", Integer.class)).isEqualTo(8);
 	}
 
 	@Test

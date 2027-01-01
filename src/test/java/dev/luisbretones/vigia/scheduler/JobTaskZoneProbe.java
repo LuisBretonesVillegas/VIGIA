@@ -34,7 +34,7 @@ public final class JobTaskZoneProbe {
 		System.out.println(ZONE + ZoneId.systemDefault());
 		RunStore runs = new RunStore() {
 			@Override
-			public SaveResult save(String jobId, UUID runId, RunOutcome outcome) {
+			public SaveResult save(String jobId, UUID runId, RunOutcome outcome, Instant finishedAt) {
 				throw new UnsupportedOperationException();
 			}
 

@@ -359,9 +359,9 @@ class JobDeadlineCheckTest {
 		// anotan el orden y delegan en los almacenes de verdad
 		RunStore recordingRuns = new RunStore() {
 			@Override
-			public SaveResult save(String jobId, UUID runId, RunOutcome outcome) {
+			public SaveResult save(String jobId, UUID runId, RunOutcome outcome, Instant finishedAt) {
 				calls.add("save");
-				return runs.save(jobId, runId, outcome);
+				return runs.save(jobId, runId, outcome, finishedAt);
 			}
 
 			@Override
