@@ -1,9 +1,13 @@
 package dev.luisbretones.vigia.config;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.stream.Stream;
 
@@ -36,7 +40,8 @@ class JobsConfigTest {
 			  - id: dump-documentos
 			    schedule: "0 2 * * *"
 			    grace: PT2H
-			""";
+			    token_sha256: "%s"
+			""".formatted("a".repeat(64));
 
 	@TempDir
 	Path tempDir;
@@ -58,7 +63,18 @@ class JobsConfigTest {
 	}
 
 	private static String job(String id, String schedule, String grace) {
-		return "  - id: " + id + "\n    schedule: " + schedule + "\n    grace: " + grace + "\n";
+		return "  - id: " + id + "\n    schedule: " + schedule + "\n    grace: " + grace + "\n    token_sha256: \""
+				+ hash(id + schedule) + "\"\n";
+	}
+
+	/** Uno distinto para cada trabajo del test. */
+	private static String hash(String text) {
+		try {
+			return HexFormat.of()
+					.formatHex(MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8)));
+		} catch (NoSuchAlgorithmException e) {
+			throw new AssertionError(e);
+		}
 	}
 
 	private static String withJobs(String... jobs) {
@@ -91,6 +107,7 @@ class JobsConfigTest {
 				  - grace: PT2H
 				    schedule: "0 2 * * *"
 				    id: dump-documentos
+				    token_sha256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 				""" + CHECKS);
 
 		assertThat(config.checks()).containsExactly(WEB);
@@ -206,17 +223,22 @@ class JobsConfigTest {
 	// --- campos ---
 
 	@ParameterizedTest
-	@ValueSource(strings = {"id", "schedule", "grace"})
+	@ValueSource(strings = {"id", "schedule", "grace", "token_sha256"})
 	void unCampoQueFaltaOVaVacioEsError(String field) throws IOException {
-		List<String> lines = List.of("id: dump-fotos", "schedule: \"0 2 * * *\"", "grace: PT2H");
+		List<String> lines = List.of("id: dump-fotos", "schedule: \"0 2 * * *\"", "grace: PT2H",
+				"token_sha256: \"" + "b".repeat(64) + "\"");
 		for (String replacement : new String[]{null, field + ":", field + ": \"\""}) {
 			List<String> broken = lines.stream().map(line -> line.startsWith(field + ":") ? replacement : line)
 					.filter(line -> line != null).toList();
 
 			String message = errorOf(withJobs(GOOD_JOB, "  - " + String.join("\n    ", broken) + "\n"));
 
-			assertThat(message).as("con " + replacement).contains("trabajo 2").containsPattern(
-					field.equals("id") ? "\\bid\\b" : field.equals("grace") ? "grace|PT2H" : "schedule|cron");
+			assertThat(message).as("con " + replacement).contains("trabajo 2")
+					.containsPattern(field.equals("id")
+							? "\\bid\\b"
+							: field.equals("grace")
+									? "grace|PT2H"
+									: field.equals("schedule") ? "schedule|cron" : "token_sha256");
 		}
 	}
 

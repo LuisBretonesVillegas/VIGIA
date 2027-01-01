@@ -56,7 +56,7 @@ No se divide más. Cada commit lleva tests primero, suite completa y `seguridad`
 |---|---|---|
 | Sacar la clave | 1. Modo `--vigia.migrate` y migración V7. 2. Vigía valida la versión sin `vigia_owner`; unidad y `env.example` | Hecho |
 | El fallo avisa | 3. Un `fail` da 🔴 en la pasada siguiente | Hecho |
-| Abrir la puerta | 4. Tokens en el YAML. 5. Servidor TLS, contrato y límites, sin conectar. 6. Conectarlo y quitar el bloqueo | Pendiente |
+| Abrir la puerta | 4. Tokens en el YAML. 5. Servidor TLS, contrato y límites, sin conectar. 6. Conectarlo y quitar el bloqueo | 4 hecho |
 | Volcados | 7. Script común de aviso y volcados de PostgreSQL y MariaDB. 8. Guía y cierre | Pendiente |
 
 `rompedor` da una sola vuelta, **al final del commit 6**: el riesgo está en la API. Da otra solo si encuentra algo grave.
@@ -110,6 +110,9 @@ Todo esto se comprueba antes de esperar a la base. Ningún mensaje copia un hash
   ```
 - **Rotar:** crear otro archivo, cambiar el hash, reiniciar Vigía y sustituir el archivo, lejos de la hora de la copia.
   Descartado aceptar dos hashes a la vez: un token viejo podría quedarse olvidado.
+
+Límite conocido: el token y su hash tienen la misma forma. Si alguien pega el token en `token_sha256`, Vigía no lo nota al
+arrancar: los avisos dan 401 y sale 🔴. La guía del commit 8 tiene que advertirlo.
 
 ### Contrato
 
@@ -365,11 +368,11 @@ Límites conocidos:
 
 ### Trabajos en el YAML
 
-La sección `jobs` del `checks.yml` es opcional. Cada trabajo lleva `id`, `schedule` y `grace`, los tres entre comillas
-si YAML pudiera tomarlos por otra cosa (`010` u `on`). Hay una plantilla en `checks.example.yml`.
+La sección `jobs` del `checks.yml` es opcional. Cada trabajo lleva `id`, `schedule`, `grace` y `token_sha256`, entre
+comillas si YAML pudiera tomarlos por otra cosa (`010`, `on` o un hash solo con cifras). Hay una plantilla en `checks.example.yml`.
 
 - Sin sección o con `jobs: []` no hay trabajos. `jobs:` sin valor es un error, para no confundirlo con un olvido.
-- En la raíz solo valen `checks` y `jobs`, y en un trabajo solo sus tres claves. Otra clave es un error: un `grase` mal
+- En la raíz solo valen `checks` y `jobs`, y en un trabajo solo sus cuatro claves. Otra clave es un error: un `grase` mal
   escrito pasaría desapercibido.
 - Una clave repetida es un error en cualquier nivel. Antes ganaba la última en silencio.
 - Hasta la API de la 2.1, Vigía no arranca si hay trabajos: nadie podría avisar de sus ejecuciones y todos darían
@@ -380,7 +383,8 @@ Aprobado por Luis el 2026-12-31. Decidido por Claude el 2026-12-31 y el 2027-01-
 - `jobs` dentro de un check es un error: con la sangría de más, los trabajos se perderían sin aviso.
 - `<<` no se admite en la raíz ni en un trabajo, porque podía tapar unos trabajos con otros. En un check, sí.
 - Un nombre de check escrito como lista (`name: [web]`) deja de valer.
-- Los errores salen recortados y sin caracteres invisibles, y un id no válido nunca se copia.
+- Los errores salen recortados y sin caracteres invisibles, y un id no válido nunca se copia. Cualquier texto con 32 o más
+  cifras hexadecimales seguidas sale como "(hash oculto)", aunque esté en otra clave o en un check.
 
 **Límite conocido:** las demás claves extra de un check se ignoran, como en la v1. Un `Jobs:` o `trabajos:` mal escrito
 y además con sangría de más no da error.

@@ -18,3 +18,5 @@ checks:
 #  - id: dump-documentos
 #    schedule: "0 2 * * *"
 #    grace: PT2H
+#    # SHA-256 del token con el que avisa: 64 cifras hexadecimales, entre comillas
+#    token_sha256: "0000000000000000000000000000000000000000000000000000000000000000"

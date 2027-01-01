@@ -67,6 +67,7 @@ class VigiaRunnerJobsWithoutApiTest {
 			  - id: declarado
 			    schedule: "0 2 * * *"
 			    grace: PT2H
+			    token_sha256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 			""";
 
 	@TempDir

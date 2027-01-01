@@ -2,26 +2,29 @@ package dev.luisbretones.vigia.config;
 
 import java.time.Duration;
 import java.time.format.DateTimeParseException;
-import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.SequencedMap;
 import java.util.Set;
 
+import dev.luisbretones.vigia.api.TokenHash;
 import dev.luisbretones.vigia.job.JobDefinition;
 import dev.luisbretones.vigia.job.JobSchedule;
 
 /** La sección 'jobs' del YAML. */
 final class JobsConfig {
 
-	private static final Set<String> KEYS = Set.of("id", "schedule", "grace");
+	private static final Set<String> KEYS = Set.of("id", "schedule", "grace", "token_sha256");
 
 	private JobsConfig() {
 	}
 
-	static List<JobDefinition> read(Map<?, ?> root) {
+	/** Cada trabajo con el hash de su token, en el orden del archivo. */
+	static SequencedMap<JobDefinition, TokenHash> read(Map<?, ?> root) {
 		if (!root.containsKey("jobs")) {
-			return List.of();
+			return new LinkedHashMap<>();
 		}
 		Object node = root.get("jobs");
 		if (node == null) {
@@ -30,12 +33,12 @@ final class JobsConfig {
 		if (!(node instanceof List<?> entries)) {
 			throw new ConfigException("'jobs' debe ser una lista de trabajos");
 		}
-		List<JobDefinition> jobs = new ArrayList<>();
+		SequencedMap<JobDefinition, TokenHash> jobs = new LinkedHashMap<>();
 		Set<String> ids = new HashSet<>();
 		for (Object entry : entries) {
 			String position = "trabajo " + (jobs.size() + 1);
 			if (!(entry instanceof Map<?, ?> map)) {
-				throw new ConfigException(position + ": debe ser un mapa con id, schedule y grace");
+				throw new ConfigException(position + ": debe ser un mapa con id, schedule, grace y token_sha256");
 			}
 			// un id no válido no sale en ningún mensaje
 			String prefix = map.get("id") instanceof String id && JobDefinition.isValidId(id)
@@ -45,16 +48,20 @@ final class JobsConfig {
 			if (!ids.add(job.id())) {
 				throw new ConfigException(prefix + "id repetido");
 			}
-			jobs.add(job);
+			TokenHash token = token(map, prefix);
+			if (jobs.containsValue(token)) {
+				throw new ConfigException(prefix + "'token_sha256' repetido: cada trabajo necesita su propio token");
+			}
+			jobs.put(job, token);
 		}
-		return List.copyOf(jobs);
+		return jobs;
 	}
 
 	private static JobDefinition job(Map<?, ?> map, String prefix) {
 		for (Object key : map.keySet()) {
 			if (!(key instanceof String name && KEYS.contains(name))) {
 				throw new ConfigException(prefix + "clave desconocida '" + ChecksConfigLoader.clean(key, 60)
-						+ "' (válidas: id, schedule, grace)");
+						+ "' (válidas: id, schedule, grace, token_sha256)");
 			}
 		}
 		String id = text(map, "id", prefix);
@@ -66,6 +73,15 @@ final class JobsConfig {
 			throw new ConfigException(prefix + "'grace' no es una duración ISO-8601, por ejemplo PT2H");
 		} catch (IllegalArgumentException e) {
 			throw new ConfigException(prefix + e.getMessage());
+		}
+	}
+
+	private static TokenHash token(Map<?, ?> map, String prefix) {
+		String hex = text(map, "token_sha256", prefix);
+		try {
+			return new TokenHash(hex);
+		} catch (IllegalArgumentException e) {
+			throw new ConfigException(prefix + "'token_sha256' no es válido. " + e.getMessage());
 		}
 	}
 

@@ -5,10 +5,16 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.SequencedMap;
 import java.util.Set;
+import java.util.regex.Pattern;
+
+import dev.luisbretones.vigia.api.TokenHash;
+import dev.luisbretones.vigia.job.JobDefinition;
 
 /**
  * Carga y valida el YAML de servicios y trabajos vigilados. Formato:
@@ -24,9 +30,13 @@ import java.util.Set;
  *   - id: dump-documentos # minúsculas, números y guiones
  *     schedule: "0 2 * * *" # cron de 5 campos, en Europe/Madrid
  *     grace: PT2H # tolerancia ISO-8601, de 0 a 7 días
+ *     token_sha256: "9f86d0..." # hash del token con el que avisa, 64 cifras
  * </pre>
  */
 public final class ChecksConfigLoader {
+
+	// un hash mal colocado acabaría en un mensaje como clave o valor desconocido
+	private static final Pattern HASH = Pattern.compile("[0-9a-fA-F]{32,}");
 
 	private ChecksConfigLoader() {
 	}
@@ -87,12 +97,19 @@ public final class ChecksConfigLoader {
 			}
 			definitions.add(definition);
 		}
-		return new VigiaConfig(List.copyOf(definitions), JobsConfig.read(rootMap));
+		SequencedMap<JobDefinition, TokenHash> jobs = JobsConfig.read(rootMap);
+		Map<String, TokenHash> tokens = new HashMap<>();
+		jobs.forEach((job, token) -> tokens.put(job.id(), token));
+		return new VigiaConfig(List.copyOf(definitions), List.copyOf(jobs.keySet()), Map.copyOf(tokens));
 	}
 
-	/** Texto apto para un mensaje: sin caracteres invisibles y recortado. */
+	/**
+	 * Texto apto para un mensaje: sin hashes ni caracteres invisibles, y recortado.
+	 */
 	static String clean(Object value, int max) {
-		String text = text(value).replaceAll("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]", "?");
+		// antes de recortar: un hash partido por el corte ya no se reconocería
+		String text = HASH.matcher(text(value)).replaceAll("(hash oculto)").replaceAll("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]",
+				"?");
 		return text.length() <= max ? text : text.substring(0, max) + "...";
 	}
 

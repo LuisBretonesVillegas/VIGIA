@@ -63,6 +63,7 @@ class VigiaRunnerJobsTest {
 				  - id: dump-documentos
 				    schedule: "0 2 * * *"
 				    grace: PT2H
+				    token_sha256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 				""");
 
 		assertThatThrownBy(() -> runner.run(new DefaultApplicationArguments())).isInstanceOf(RuntimeException.class)

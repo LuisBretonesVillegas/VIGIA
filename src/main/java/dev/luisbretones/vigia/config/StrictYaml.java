@@ -62,7 +62,7 @@ final class StrictYaml {
 					position++;
 					if (!(job instanceof MappingNode map)) {
 						throw new ConfigException(
-								"trabajo " + position + ": debe ser un mapa con id, schedule y grace");
+								"trabajo " + position + ": debe ser un mapa con id, schedule, grace y token_sha256");
 					}
 					rejectMerge(map, "trabajo " + position);
 				}
