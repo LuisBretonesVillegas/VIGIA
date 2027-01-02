@@ -985,10 +985,16 @@ No se divide más. Cada commit lleva los tests primero, la suite completa y `seg
 | El tamaño llega | 1. V10 (`job_run.bytes`) y API. 2. Los volcados lo envían | Hecho |
 | Tamaño anómalo | 3. `anomaly` y `size_since` en el YAML, cálculo y 🔴 | Hecho |
 | Informe semanal | 4. V11 (`weekly_report`), texto y envío | Hecho |
-| Guía y cierre | 5. Solo documentación | Pendiente |
+| Guía y cierre | 5. Solo documentación | Hecho |
 
 `rompedor` da **una sola vuelta, al final del commit 4**. Da otra solo si encuentra algo grave. Al segundo fallo grave en el mismo sitio,
 se simplifica.
+
+**La 2.4 queda cerrada en el código el 2027-01-02.** Un test arranca Vigía entera: un volcado completo que ha perdido casi todos sus datos da un 🔴 y el
+siguiente bueno un 🟢. Queda para Luis instalarla (pasos V a Z) y revisar estas decisiones.
+
+`rompedor` encontró un fallo grave: al reponer un trabajo retirado se juzgaba una copia de antes y se repetía el 🔴. Corregido, con su test. La segunda vuelta,
+solo sobre los arreglos, no encontró nada grave.
 
 ### Metadatos: solo el tamaño
 
@@ -1070,6 +1076,73 @@ Se haría con una orden aparte de `vigia_owner`: `vigia_app` no recibe DELETE.
 - La mediana de las últimas copias sin más: baja con una bajada lenta, y con varias copias cortadas seguidas.
 - Una orden o una ruta para aceptar el cambio: otra puerta que proteger, cuando basta con el YAML.
 - Poner el informe en el hilo de los trabajos: con Telegram colgado, retrasaría un 🔴.
+
+### Lo que no se puede probar aquí
+
+| Qué | Paso |
+|---|---|
+| Migrar la base real a la V11 y que los scripts viejos sigan avisando | V |
+| El tamaño de un volcado de verdad, y cuánto varía de un día a otro | W y X |
+| Un 🔴 por tamaño con `pg_dump` o `mariadb-dump` reales | Y |
+| Que el informe llegue a Telegram un lunes | Z |
+
+### Conectar los tamaños y el informe
+
+Con los pasos anteriores hechos. Cada paso se comprueba antes del siguiente.
+
+**V. Actualizar Vigía, antes que los scripts.** Los pasos 2 a 8 de "Antes de instalar", con `systemctl start vigia-migrate`, que ahora llega a la V11.
+Lanzar después un volcado con el script que ya estaba: tiene que dar 0. Si diese 2, parar aquí.
+
+**W. Actualizar los scripts** en cada equipo de copias, con la orden `install` del paso C. Lanzar un volcado y comparar:
+
+```bash
+stat -c %s /ruta/volcados/ARCHIVO_NUEVO                                  # en el equipo de la copia
+sudo -u postgres psql vigia -c "SELECT job_id, received_at, bytes FROM job_run ORDER BY received_at DESC LIMIT 5"   # en el LXC
+```
+
+Los dos números tienen que ser iguales. Si el script da 2 y dice "Vigía responde 400", Vigía sigue siendo la anterior.
+
+**X. Vigilar el tamaño de un volcado.** Dejar pasar unos días con el paso W y mirar cuánto cambian los `bytes`. Después, en su trabajo del YAML, `anomaly: "0.5"`, y
+reiniciar. No ponerlo en vzdump ni en rsync: no envían el tamaño, recibirían un 422 y saldría 🔴. Hasta tener 5 copias con tamaño no compara nada, y el
+informe del lunes dice cuántas lleva.
+
+**Y. Provocar el 🔴**, con un trabajo y una **base de prueba**, nunca con una real. Con su token, su `anomaly: "0.5"` y un mínimo del script muy bajo:
+
+1. Crear en ella una tabla grande que se comprima mal. En PostgreSQL: `CREATE TABLE relleno AS SELECT gen_random_uuid() AS x FROM generate_series(1, 200000);`
+2. Lanzar el volcado 5 veces. Tienen que dar 0.
+3. `TRUNCATE relleno;` y lanzarlo otra vez. El script da 0, porque el volcado está completo, y en un minuto llega **un** 🔴 con los tres tamaños.
+4. Llenarla otra vez (`INSERT INTO relleno SELECT gen_random_uuid() FROM generate_series(1, 200000);`) y repetir el volcado: **un** 🟢.
+5. Vaciarla de nuevo y lanzar el volcado: 🔴. **Al día siguiente**, poner `size_since` con la fecha de ese día, reiniciar y
+   repetir el volcado: 🟢. El mismo día no sirve, porque aún contarían las copias grandes.
+
+**Z. El informe.** El primer lunes después de instalar, a las 09:00, llega uno. Reiniciar Vigía después: no llega otro. **Si un lunes no llega, no significa que
+todo vaya bien:** mirar `systemctl status vigia` y `journalctl -u vigia -n 50`.
+
+#### Qué hacer con un 🔴 por tamaño
+
+El mensaje trae lo recibido, la referencia y el mínimo aceptado. **No borrar ninguna copia anterior hasta saber qué ha pasado.**
+
+| Qué se ve | Qué significa | Qué hacer |
+|---|---|---|
+| Lo recibido es mucho menor que los días anteriores | Faltan datos en la copia, o se han borrado en la base | Restaurarla en una base vacía y mirar qué falta |
+| Lo recibido es como siempre, y la referencia, mucho mayor | **Un pico:** tres copias grandes en cinco seguidas subieron la referencia, y no baja sola | Comprobar con la consulta que hubo un pico, y poner `size_since` |
+| Ha ido bajando poco a poco hasta pasar el mínimo | Una bajada lenta | Averiguar por qué. Si es normal, `size_since` |
+
+La lista de tamaños de un trabajo, en el LXC:
+
+```bash
+sudo -u postgres psql vigia -c "SELECT received_at AT TIME ZONE 'Europe/Madrid' AS hora, bytes FROM job_run \
+  WHERE job_id = 'ID' AND outcome = 'SUCCESS' ORDER BY received_at DESC LIMIT 30"
+```
+
+**Cómo poner `size_since`:** el primer día, en Madrid, cuyas copias ya son todas del tamaño nuevo. Con un pico, el día siguiente al último grande. No puede ser un día futuro. Reiniciar
+Vigía. El 🟢 llega con la copia siguiente, o al momento si después del 🔴 ya llegó otra. Si no se pone, el 🔴 no se repite, pero el trabajo sigue caído
+y **el siguiente fallo no avisaría**: no dejarlo así.
+
+#### Volver atrás
+
+Quitar `anomaly` y `size_since` del YAML, reponer los scripts anteriores y, al final, el jar. En ese orden: una Vigía anterior rechaza esas claves al arrancar y los
+avisos con tamaño. La base no se toca: arranca aunque sea más nueva.
 
 ### Cambios de la 2.4 propuestos en `CLAUDE.md`, para que los haga Luis
 
