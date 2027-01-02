@@ -1462,7 +1462,8 @@ la fila de la 2.5 dice "Outbox hacia Alertmanager" y "La alerta llega aunque Ale
 
 ## Hyper Backup (entrega 2.3)
 
-**Estado: paso 1 hecho el 2027-01-02. Paso 2 cerrado con un límite conocido: en un orden raro, un error se puede perder en silencio. Falta el paso 3. Nada está instalado ni probado en el NAS.**
+**Estado: paso 1 hecho el 2027-01-02. Pasos 2 y 3 cerrados el mismo día, con un límite conocido: en un orden raro, un error se puede perder en silencio.
+Cerrada solo en el código: nada está instalado ni probado en el NAS.**
 
 Plan aprobado el 2027-01-02 por el Claude de Windows con permiso de Luis. Todas las decisiones de esta sección son **por Claude con permiso de
 Luis, pendientes de que lo revise**. Esta sección basta para construir la entrega sin haber visto la conversación en que se decidió.
@@ -1478,7 +1479,7 @@ Tres como mucho. Cada commit lleva los tests primero, la suite completa y `segur
 | Antes | Luis ejecuta la sonda y entrega su salida | Hecho a mano el 2027-01-02. Falta la de las 03:33 |
 | 1. Lector, estado y aviso | `deploy/vigia-hyperbackup.sh`, con las líneas reales tapadas como datos de los tests | Hecho, con `HyperBackupScriptTest` |
 | 2. Romperlo | Contra la API real de Vigía en los tests: reinicio, rotación, truncado, línea a medias, saltos de reloj, Vigía caída, 422 y dos ejecuciones a la vez. Después, `rompedor` | Cerrado con un límite conocido. `HyperBackupAlertTest` y, en `regression/`, `HyperBackupClockLosesNoAlertTest` y `HyperBackupUnansweredHourTest`. `rompedor` encontró tres fallos: dos arreglados y uno aceptado |
-| 3. Guía y cierre | Instalar, probar, rotar el token y volver atrás | Sin empezar |
+| 3. Guía y cierre | Instalar, probar, rotar el token y volver atrás | Hecho: "Conectar Hyper Backup" |
 
 **Por qué se esperó:** el formato, las herramientas y los permisos del NAS deciden el script, y `CLAUDE.md` cierra la 2.3 con "el parser pasa con
 líneas reales del log". Construir con un formato supuesto daría tests verdes que no prueban nada.
@@ -1628,10 +1629,278 @@ El prefijo de la tarea (`[WebDAV][Hetzner offsite]`) es un argumento y se compar
 - **Fuera de la entrega:** tamaño y número de archivos, varias tareas, vigilar la hora del NAS y comprobar que la copia se puede restaurar. Que Hyper Backup diga "bien" no demuestra
   esto último.
 
+### Conectar Hyper Backup (lo hace Luis)
+
+Todo por DSM, sin SSH. **Nada de esto se ha probado en un NAS.** Las tareas se han probado en el equipo de desarrollo con carpetas de mentira, contra la API real de los tests, con bash y
+dash. Los nombres de los menús pueden cambiar un poco.
+
+**Cómo se lanza cada tarea de esta guía.** Panel de control > Programador de tareas > Crear > Tarea programada > Script definido por el usuario. Usuario `root`, sin "Habilitado" y sin
+enviar detalles por correo. Pegar el texto en la orden, cambiar arriba lo que diga, guardar, seleccionarla y Ejecutar. **El resultado:** seleccionar la tarea, Acción, Ver resultado, Ver detalles. Hoy es
+la única forma de verlo: el correo del NAS no funciona, porque el permiso de Gmail ha caducado y DSM no guarda el nuevo. Si no aparece nada, mirar si en la configuración del Programador
+hay que activar que guarde los resultados.
+
+**AA. Antes de empezar.** Si algo no se cumple, parar aquí:
+
+| Qué | Tiene que dar |
+|---|---|
+| Vigía v2 en marcha y otro trabajo ya conectado | Ha dado su 🔴 y su 🟢, y lleva una noche avisando bien |
+| Panel de control > Opciones regionales > Hora | Sincronizar con un servidor NTP, zona de Madrid, y la hora igual que la del móvil |
+| El desplegable de frecuencia, al crear una tarea | Permite **cada 5 minutos**. Sin confirmar. Si no lo permite, parar: hay que revisar los 10 minutos de "No repetir un éxito viejo" |
+| La red | El NAS llega a `IP_DE_VIGIA:8443`. Se comprueba en AE |
+
+Hacer la guía entre las 16:00 y las 02:00, sin ninguna copia en marcha. AF y AG avisan con el trabajo de verdad: de madrugada, el éxito de mentira taparía el resultado de esa noche.
+
+**AB. Subir los archivos.** En el equipo de desarrollo, en la carpeta del proyecto y con el `api.crt` del paso A al lado:
+
+```bash
+mkdir vigia-instalar && cp deploy/vigia-hyperbackup.sh deploy/vigia-job.sh api.crt vigia-instalar/
+cd vigia-instalar && sha256sum vigia-hyperbackup.sh vigia-job.sh api.crt
+```
+
+Da tres líneas: se pegan en AC. Con File Station, subir la carpeta a una que solo vea Luis, como `home`. En sus Propiedades sale la ruta completa, del tipo `/volume1/homes/USUARIO/vigia-instalar`.
+**Nunca subir `api.key`.**
+
+**AC. Instalar.** Cambiar `ORIGEN`, `IP` y las tres líneas de las sumas. Se puede repetir: no cambia un token que ya exista.
+
+```sh
+# tarea: instalar
+ORIGEN=/volume1/homes/USUARIO/vigia-instalar
+IP=IP_DE_VIGIA
+SUMAS='
+PEGAR_AQUI_LAS_TRES_LINEAS
+'
+ID=hyperbackup-nas1
+H=/root/.vigia
+set -eu
+umask 077
+export LC_ALL=C
+mkdir -p "$H/bin"
+chmod 700 "$H" "$H/bin"
+N=$H/nuevo
+rm -rf "$N"
+mkdir "$N"
+trap 'rm -rf "$N"' EXIT
+cp "$ORIGEN/vigia-hyperbackup.sh" "$ORIGEN/vigia-job.sh" "$ORIGEN/api.crt" "$N/"
+# se comprueba la copia, que ya solo puede cambiar root
+[ "$(printf '%s\n' "$SUMAS" | grep -c '^[0-9a-f]\{64\}  ')" = 3 ] || { echo "PARA: faltan las sumas"; exit 1; }
+printf '%s\n' "$SUMAS" | grep . > "$N/sumas"
+(cd "$N" && sha256sum -c sumas) || { echo "PARA: un archivo no es el que se preparó"; exit 1; }
+for f in vigia-hyperbackup.sh vigia-job.sh; do bash -n "$N/$f"; done
+openssl x509 -in "$N/api.crt" -noout -enddate -ext subjectAltName
+chown 0:0 "$H" "$H/bin" "$N"/*
+mv -f "$N/vigia-job.sh" "$N/vigia-hyperbackup.sh" "$H/bin/"
+mv -f "$N/api.crt" "$H/api.crt"
+printf 'https://%s:8443\n' "$IP" > "$H/url"
+T=$H/$ID.header
+if [ -e "$T" ]; then
+  echo "ya había un token: no se cambia"
+else
+  printf 'Authorization: Bearer %s\n' "$(openssl rand -hex 32)" > "$N/token"
+  grep -q '^Authorization: Bearer [0-9a-f]\{64\}$' "$N/token" || { echo "PARA: no se ha creado el token"; exit 1; }
+  mv "$N/token" "$T"
+fi
+chmod 600 "$H/url" "$H/api.crt" "$T" "$H/bin"/*
+echo "hash para el YAML: $(sed 's/^Authorization: Bearer //' "$T" | tr -d '\n' | sha256sum | cut -c 1-64)"
+rm -rf "$N"
+ls -lanR "$H"
+echo "instalado"
+```
+
+Tiene que dar: tres `OK`, la fecha de caducidad y la IP de Vigía, el hash, y al final `instalado`. En la lista, todo con `0 0` de dueño y grupo, las carpetas `drwx------` y los archivos
+`-rw-------`. Salen `url`, `api.crt`, `hyperbackup-nas1.header` y, en `bin`, los dos scripts. Si no dice `instalado`, no ha terminado: leer la última línea.
+
+**El token no sale en ningún sitio:** DSM guarda estos resultados y podría enviarlos por correo. Lo que enseña es su hash. No añadir `set -x` ni un `cat` de ese archivo.
+
+Después, borrar la carpeta subida, también de la papelera de File Station, y la tarea.
+
+**AD. Declarar el trabajo.** Como el paso E, con su copia previa del YAML. Después, reiniciar Vigía y ver un trabajo más en su log:
+
+```yaml
+  - id: hyperbackup-nas1
+    schedule: "30 3 * * *"
+    grace: PT12H
+    token_sha256: "EL_HASH_DE_AC"
+```
+
+**AE. Comprobar la conexión y leer el registro a mano.** La primera vez no envía ningún resultado a Vigía:
+
+```sh
+# tarea: comprobar
+ID=hyperbackup-nas1
+TAREA='[WebDAV][Hetzner offsite]'
+H=/root/.vigia
+REGISTRO=/var/log/synolog/synobackup.log
+U=$(head -n 1 "$H/url")
+pide() { curl -q -s -o /dev/null -w '%{http_code}' --connect-timeout 10 --max-time 40 --proto '=https' --noproxy '*' "$@"; }
+bash --version | head -n 1
+for f in "$H"/bin/*.sh; do bash -n "$f" && echo "sintaxis bien: $f"; done
+echo "sin token, 401: $(pide --cacert "$H/api.crt" --capath /dev/null -X POST "$U/api/v1/checkins/$ID")"
+echo "con token y sin datos, 400: $(pide --cacert "$H/api.crt" --capath /dev/null -H "@$H/$ID.header" --data comprobar "$U/api/v1/checkins/$ID")"
+pide "$U/" > /dev/null; echo "sin el certificado de Vigía, 60: $?"
+echo "líneas de la tarea en el registro, más de 0: $(grep -cF "$(printf '\t')$TAREA " "$REGISTRO")"
+for vez in 1 2; do bash "$H/bin/vigia-hyperbackup.sh" "$ID" "$TAREA"; echo "pasada $vez, 0: $?"; done
+```
+
+| Línea | Si no da lo que dice |
+|---|---|
+| 401 sin token | `000`: no llega a Vigía, o el certificado no es el suyo |
+| 400 con token | 401: el hash del YAML o el `id` no son los suyos, o falta reiniciar Vigía |
+| 60 sin el certificado | Otro número: parar. `curl` no está comprobando con quién habla |
+| Líneas de la tarea | Tiene que ser mayor que 0. Con 0, el nombre no coincide y el script callaría siempre |
+| Pasada 1 | 0, y "sin una lectura anterior que sirva": es lo normal la primera vez |
+| Pasada 2 | 0, y nada más |
+
+**AF. Provocar un fallo y ver su 🔴.** No toca Hyper Backup, ni su registro, ni lo guardado en Hetzner: el script lee un registro de mentira, en otra carpeta y con otro estado. Prueba el script,
+el token, la red y la alerta. **No prueba** que un fallo real escriba esa línea: eso solo se ve con uno real, y no hay una forma segura de provocarlo.
+
+```sh
+# tarea: provocar
+RESULTADO=fallo
+ID=hyperbackup-nas1
+TAREA='[WebDAV][Hetzner offsite]'
+H=/root/.vigia
+set -eu
+umask 077
+P=$H/prueba
+mkdir -p "$P"
+for f in url api.crt "$ID.header"; do ln -sf "$H/$f" "$P/$f"; done
+pasada() { VIGIA_HOME=$P VIGIA_HYPERBACKUP_LOG=$P/registro bash "$H/bin/vigia-hyperbackup.sh" "$ID" "$TAREA"; }
+linea() { printf '%s\t2027/01/01 00:00:00\tprueba\t%s %s\n' "$1" "$TAREA" "$2" >> "$P/registro"; }
+linea info 'Backup task started.'
+pasada
+case $RESULTADO in
+fallo) linea err 'Failed to run backup task.' ;;
+bueno) linea info 'Backup task finished successfully. [1 files scanned] [1 files unchanged]' ;;
+*) echo "PARA: RESULTADO es fallo o bueno"; exit 1 ;;
+esac
+pasada
+echo "enviado: $RESULTADO"
+```
+
+Tiene que decir `aviso enviado: FAIL` y `enviado: fallo`, y en un minuto llegar **un** 🔴 "hyperbackup-nas1: ha avisado de que falló". Ejecutarla otra vez: ningún 🔴 más.
+
+**AG. Una copia buena y su 🟢.** La misma tarea con `RESULTADO=bueno`. Tiene que decir `aviso enviado: SUCCESS` y en un minuto llegar **un** 🟢. Cuenta como un éxito de verdad: el plazo
+siguiente es el de la noche siguiente, y por eso no se hace de madrugada. Después, una tarea con esto, y borrar las dos:
+
+```sh
+# tarea: limpiar
+rm -rf /root/.vigia/prueba && ls -lan /root/.vigia
+```
+
+**AH. Programarlo.** Una tarea nueva, `vigia-hyperbackup`, usuario `root` y esta vez "Habilitado". Programación: todos los días, primera ejecución a las 00:00, **cada 5 minutos**, última a las 23:55.
+
+```sh
+/bin/bash /root/.vigia/bin/vigia-hyperbackup.sh hyperbackup-nas1 '[WebDAV][Hetzner offsite]'
+```
+
+- **Sin enviar detalles por correo, tampoco "solo si termina mal":** con Vigía caída sería un correo cada 5 minutos. De avisar se encarga Vigía, por el plazo.
+- A los 15 minutos, lanzar la tarea de abajo: tiene que dar **menos de 330**. Si da más, el Programador no la está repitiendo.
+- Al día siguiente, mirar si DSM guarda un archivo por pasada en la carpeta de resultados. Son 288 al día: si se acumulan, quitar ahí que los guarde.
+
+```sh
+# tarea: mirar
+read -r a b c leido resto < /root/.vigia/hyperbackup-nas1.state
+read -r ahora resto < /proc/uptime
+echo "segundos desde la última lectura: $((${ahora%%.*} - leido))"
+```
+
+**AI. La primera noche.** Comparar Hyper Backup con Vigía: copia buena y ningún mensaje es lo correcto. Si a las 15:30 sale un 🔴 por plazo con la copia buena, el script no ha reconocido su
+final: mirar el resultado de la tarea y repetir la sonda.
+
+#### Mantenimiento
+
+**Rotar el token**, entre las 16:00 y las 02:00. Primera tarea, que enseña el hash nuevo:
+
+```sh
+# tarea: rotar 1
+ID=hyperbackup-nas1
+H=/root/.vigia
+set -eu
+umask 077
+printf 'Authorization: Bearer %s\n' "$(openssl rand -hex 32)" > "$H/$ID.nuevo"
+grep -q '^Authorization: Bearer [0-9a-f]\{64\}$' "$H/$ID.nuevo" || { echo "PARA: no se ha creado"; exit 1; }
+echo "hash para el YAML: $(sed 's/^Authorization: Bearer //' "$H/$ID.nuevo" | tr -d '\n' | sha256sum | cut -c 1-64)"
+```
+
+Cambiar el hash en el YAML, reiniciar Vigía y lanzar la segunda, que solo cambia el token si Vigía ya acepta el nuevo:
+
+```sh
+# tarea: rotar 2
+ID=hyperbackup-nas1
+H=/root/.vigia
+set -eu
+r=$(curl -q -s -o /dev/null -w '%{http_code}' --connect-timeout 10 --max-time 40 --proto '=https' --noproxy '*' --cacert "$H/api.crt" --capath /dev/null \
+  -H "@$H/$ID.nuevo" --data comprobar "$(head -n 1 "$H/url")/api/v1/checkins/$ID") || true
+[ "$r" = 400 ] || { echo "PARA: con el token nuevo da $r y no 400"; exit 1; }
+mv -f "$H/$ID.nuevo" "$H/$ID.header"
+echo "token cambiado"
+```
+
+Si dice PARA, el antiguo sigue en el NAS. Volver a poner el hash anterior en el YAML, o arreglar el nuevo: mientras no coincidan, los avisos dan 401.
+
+**Renovar el certificado.** Son los 4 pasos de "Renovar el certificado", y estas tareas hacen el 2 y el 4 en el NAS. Subir `api-nuevo.crt` como en AB, con su suma:
+
+```sh
+# tarea: certificado 1
+ORIGEN=/volume1/homes/USUARIO/vigia-instalar
+SUMA=PEGAR_AQUI_LA_SUMA
+H=/root/.vigia
+set -eu
+umask 077
+cp "$ORIGEN/api-nuevo.crt" "$H/api-nuevo.crt"
+echo "$SUMA  $H/api-nuevo.crt" | sha256sum -c - || { rm -f "$H/api-nuevo.crt"; echo "PARA: no es el que se preparó"; exit 1; }
+cat "$H/api.crt" "$H/api-nuevo.crt" > "$H/api.los-dos"
+mv -f "$H/api.los-dos" "$H/api.crt"
+echo "certificados aceptados, 2: $(grep -c 'BEGIN CERTIFICATE' "$H/api.crt")"
+```
+
+Con el certificado ya cambiado en el LXC y Vigía reiniciada:
+
+```sh
+# tarea: certificado 2
+ID=hyperbackup-nas1
+H=/root/.vigia
+set -eu
+r=$(curl -q -s -o /dev/null -w '%{http_code}' --connect-timeout 10 --max-time 40 --proto '=https' --noproxy '*' --cacert "$H/api-nuevo.crt" --capath /dev/null \
+  -H "@$H/$ID.header" --data comprobar "$(head -n 1 "$H/url")/api/v1/checkins/$ID") || true
+[ "$r" = 400 ] || { echo "PARA: solo con el certificado nuevo da $r y no 400"; exit 1; }
+mv -f "$H/api-nuevo.crt" "$H/api.crt"
+echo "queda solo el nuevo"
+```
+
+**Volver atrás, en este orden:**
+
+1. Deshabilitar o borrar la tarea `vigia-hyperbackup` en DSM. La copia a Hetzner no se entera: el script solo lee.
+2. Quitar el trabajo del YAML y reiniciar Vigía. Sale un ⚠️ que lo nombra. Si se deja en el YAML, saldrá 🔴 por el plazo.
+3. Borrar lo instalado. En este NAS, `/root/.vigia` es solo de esta guía:
+
+```sh
+# tarea: borrar
+rm -rf /root/.vigia
+[ ! -e /root/.vigia ] && echo "borrado"
+```
+
+**Después de actualizar DSM**, y al pasar de la 7.1.1 a la 7.2.2. Actualizar lejos de la hora de la copia:
+
+1. Lanzar la tarea de AE. Si falta `/root/.vigia`, la actualización lo ha borrado: repetir AC y cambiar el hash en el YAML, porque el token será otro.
+2. **Repetir la sonda** y comparar con "Lo que se sabe": ruta, permisos, tabuladores, niveles, textos y corchetes. Si algo ha cambiado, el script puede callar: avisará el plazo, pero un
+   error posterior a una copia buena no lo vería. Hay que corregir el script antes de fiarse.
+3. Mirar que la tarea sigue habilitada y cada 5 minutos, con `mirar`.
+4. Comparar la noche siguiente, como en AI.
+
+#### Para cerrar la 2.3 de verdad
+
+Queda sin probar hasta que pase en el NAS:
+
+- **Una noche real buena:** que el script reconozca el final y no haya 🔴 a las 15:30.
+- **Un fallo real:** que dé su 🔴 en unos minutos, y la copia siguiente su 🟢. Cuando ocurra, apuntarlo aquí.
+- El Programador cada 5 minutos y si guarda todos los resultados, bash 4.4.23 y curl 7.79.1, y las tareas de esta guía en DSM.
+- Una rotación del registro, un corte de luz, una copia cancelada o parcial, una integridad con errores y que `/root` sobreviva a una actualización.
+
 ### Lo que no se podrá probar aquí
 
 El Programador de DSM, sus versiones de las herramientas, una rotación real, un corte de luz y los textos que nunca hayan ocurrido. Hasta ver una noche real buena y un fallo real, la 2.3
-quedará **cerrada solo en el código**.
+está **cerrada solo en el código**.
 
 ### La sonda (la ejecuta Luis)
 
@@ -1752,17 +2021,17 @@ A 2027-01-02. **Cerrada en el código no es cerrada de verdad:** nada de la v2 e
 
 | Entrega | Estado |
 |---|---|
-| 2.0, 2.1, 2.2, 2.4 y 2.5 | Cerradas en el código, con su suite en verde |
-| 2.3 | Pasos 1 y 2 cerrados, el 2 con un límite conocido. Falta la guía |
+| 2.0, 2.1, 2.2, 2.3, 2.4 y 2.5 | Cerradas en el código, con su suite en verde |
 
 **Falta:**
 
-- **El paso 3 de la 2.3,** la sonda a las 03:33 y repetirla al pasar a DSM 7.2.2: sección "Hyper Backup (entrega 2.3)".
+- **Hyper Backup:** repetir la sonda al pasar a DSM 7.2.2. La de las 03:33 es opcional.
 - **Instalar:** "Antes de instalar" y después "Conectar los trabajos".
-- **Pruebas a mano:** los volcados con los programas reales (pasos G, H e I), Proxmox y rsync (K a U, con el plazo vencido real), tamaños e informe (V a Z), y las 12 de "Pruebas a mano, en
+- **Pruebas a mano:** los volcados con los programas reales (pasos G, H e I), Proxmox y rsync (K a U, con el plazo vencido real), tamaños e informe (V a Z), Hyper Backup (AA a AI, con una noche buena y un fallo reales), y las 12 de "Pruebas a mano, en
   orden" de la 2.5.
 - **Decisiones de Luis:**
   - Revisar todo lo marcado como "pendiente de que lo revise" en cada sección.
+  - Si acepta el límite conocido de la 2.3: un error que se puede perder en silencio.
   - Si alguna copia usa rsync por SSH, que hoy no se admite.
   - Si Alertmanager será el único enrutador o se queda como espejo.
   - Si quedarse sin Telegram configurado debe parar el latido.
@@ -1772,7 +2041,6 @@ A 2027-01-02. **Cerrada en el código no es cerrada de verdad:** nada de la v2 e
 
 **Por dónde seguir:**
 
-1. Luis deja correr la sonda a las 03:33 y mira si el Programador permite cada 5 minutos. No depende de instalar nada.
-2. A la vez, puede instalar Vigía sin trabajos y conectar un primer volcado. La 2.3 no hace falta para eso.
-3. Construir el paso 3 de la 2.3.
-4. Instalar el script en el NAS solo cuando Vigía ya esté en marcha y otro trabajo avise bien.
+1. Luis mira si el Programador del NAS permite cada 5 minutos. No depende de instalar nada.
+2. Instalar Vigía sin trabajos y conectar un primer volcado.
+3. Conectar Hyper Backup, desde el paso AA, solo cuando Vigía ya esté en marcha y otro trabajo avise bien.
