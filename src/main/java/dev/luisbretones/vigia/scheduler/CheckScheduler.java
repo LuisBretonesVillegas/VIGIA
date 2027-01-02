@@ -4,11 +4,11 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 
 import dev.luisbretones.vigia.alert.AlertNotifier;
-import dev.luisbretones.vigia.alert.TwoAtATime;
 import dev.luisbretones.vigia.check.Check;
 import dev.luisbretones.vigia.config.CheckDefinition;
 import dev.luisbretones.vigia.state.SavedState;
@@ -25,6 +25,10 @@ public final class CheckScheduler {
 
 	private static final int DATABASE_INTERVAL_SECONDS = 30;
 	private static final SavedState NEVER_SAVED = new SavedState(ServiceStatus.UP, null);
+
+	// como con dos hilos: más a la vez dejarían sin conexión a la sonda y a los
+	// trabajos, y tras un reinicio se repetirían más avisos
+	private static final int ALERTING_AT_ONCE = 2;
 
 	private final AlertNotifier notifier;
 	private final StateStore store;
@@ -49,15 +53,15 @@ public final class CheckScheduler {
 	 * empieza en UP.
 	 */
 	public void start(List<CheckDefinition> definitions, Map<String, SavedState> saved) {
+		Semaphore turns = new Semaphore(ALERTING_AT_ONCE, true);
 		// primero se crean todas: si una falla, no queda ninguna programada
-		AlertNotifier inTurns = new TwoAtATime(notifier);
 		Map<CheckDefinition, MonitorTask> tasks = new LinkedHashMap<>();
 		for (CheckDefinition definition : definitions) {
 			SavedState state = saved.getOrDefault(definition.name(), NEVER_SAVED);
 			tasks.put(definition,
 					new MonitorTask(definition, checkFactory.apply(definition),
-							new ServiceStateMachine(definition.failuresBeforeAlert(), state.status()), inTurns, store,
-							state.pendingAlert()));
+							new ServiceStateMachine(definition.failuresBeforeAlert(), state.status()), notifier, store,
+							state.pendingAlert(), turns));
 		}
 		// el intervalo cuenta desde que acaba cada check: tras un bloqueo largo, los
 		// atrasados no salen de golpe ni toman un parpadeo por una caída

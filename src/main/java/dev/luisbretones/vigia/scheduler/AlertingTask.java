@@ -1,5 +1,7 @@
 package dev.luisbretones.vigia.scheduler;
 
+import java.util.concurrent.Semaphore;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -19,6 +21,9 @@ abstract class AlertingTask implements Runnable {
 	private final Logger log = LoggerFactory.getLogger(getClass());
 	private final String name;
 	private final AlertNotifier notifier;
+	// guardar, enviar y borrar van en un solo turno: lo enviado y aún sin borrar se
+	// repite si Vigía se reinicia
+	private final Semaphore turns;
 	private String pendingAlert;
 	// una recuperación que aún no se puede enviar: si saliera sin estar guardada,
 	// tras un reinicio seguiría DOWN y la caída siguiente no avisaría
@@ -33,9 +38,15 @@ abstract class AlertingTask implements Runnable {
 	private Class<?> unsentFailure;
 
 	AlertingTask(String name, AlertNotifier notifier, String pendingAlert) {
+		this(name, notifier, pendingAlert, new Semaphore(1));
+	}
+
+	/** Las tareas con los mismos turnos avisan de una en una por cada turno. */
+	AlertingTask(String name, AlertNotifier notifier, String pendingAlert, Semaphore turns) {
 		this.name = name;
 		this.notifier = notifier;
 		this.pendingAlert = pendingAlert;
+		this.turns = turns;
 	}
 
 	/** Mira lo vigilado y, si procede, acaba en {@link #saveAndSend()}. */
@@ -56,10 +67,14 @@ abstract class AlertingTask implements Runnable {
 				noteIncident(e);
 				logSafely(() -> log.error("fallo interno en la pasada de '{}': {}", name, typeOf(e)));
 				// la pasada pudo romperse antes de reintentar una alerta: va primero
-				if (heldRecovery != null) {
-					save();
+				if (heldRecovery != null || somethingToSend()) {
+					inTurn(() -> {
+						if (heldRecovery != null) {
+							save();
+						}
+						sendPending();
+					});
 				}
-				sendPending();
 			}
 			sendInternalFailure();
 		} catch (Throwable e) {
@@ -71,7 +86,9 @@ abstract class AlertingTask implements Runnable {
 	private void runOnce() {
 		if (firstRun) {
 			firstRun = false;
-			sendPending();
+			if (somethingToSend()) {
+				inTurn(this::sendPending);
+			}
 		}
 		examine();
 	}
@@ -108,10 +125,29 @@ abstract class AlertingTask implements Runnable {
 	 * pierde.
 	 */
 	final void saveAndSend() {
-		if (unsaved) {
-			save();
+		// sin nada que hacer no espera turno: un check sano no se frena
+		if (unsaved || somethingToSend()) {
+			inTurn(() -> {
+				if (unsaved) {
+					save();
+				}
+				sendPending();
+			});
 		}
-		sendPending();
+	}
+
+	private boolean somethingToSend() {
+		return pendingAlert != null && !sendFailed;
+	}
+
+	/** La espera no se corta al parar: lo cambiado aún se intenta guardar. */
+	private void inTurn(Runnable action) {
+		turns.acquireUninterruptibly();
+		try {
+			action.run();
+		} finally {
+			turns.release();
+		}
 	}
 
 	private void sendPending() {
@@ -149,13 +185,15 @@ abstract class AlertingTask implements Runnable {
 	}
 
 	private void sendInternalFailure() {
-		if (unsentFailure == null) {
+		if (unsentFailure == null || sendFailed) {
 			return;
 		}
 		String text = "⚠️ " + name + ": fallo interno de Vigía (" + unsentFailure.getSimpleName() + ")";
-		if (send(AlertText.append(null, AlertText.singleLine(text)))) {
-			unsentFailure = null;
-		}
+		inTurn(() -> {
+			if (send(AlertText.append(null, AlertText.singleLine(text)))) {
+				unsentFailure = null;
+			}
+		});
 	}
 
 	/** Devuelve true solo si la alerta se entregó. */

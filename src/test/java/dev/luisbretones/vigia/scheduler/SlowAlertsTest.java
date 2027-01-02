@@ -1,6 +1,7 @@
 package dev.luisbretones.vigia.scheduler;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -19,6 +20,7 @@ import dev.luisbretones.vigia.alert.AlertNotifier;
 import dev.luisbretones.vigia.check.CheckResult;
 import dev.luisbretones.vigia.config.CheckDefinition;
 import dev.luisbretones.vigia.config.CheckType;
+import dev.luisbretones.vigia.state.SavedState;
 import dev.luisbretones.vigia.state.ServiceStatus;
 import dev.luisbretones.vigia.support.InMemoryStateStore;
 
@@ -40,6 +42,7 @@ class SlowAlertsTest {
 	private final AtomicInteger sending = new AtomicInteger();
 	private final AtomicInteger together = new AtomicInteger();
 	private final AtomicInteger healthyRuns = new AtomicInteger();
+	private final AtomicInteger failures = new AtomicInteger();
 	private final Semaphore release = new Semaphore(0);
 	private final AlertNotifier hung = message -> {
 		together.accumulateAndGet(sending.incrementAndGet(), Math::max);
@@ -58,6 +61,7 @@ class SlowAlertsTest {
 			healthyRuns.incrementAndGet();
 			return CheckResult.ok(1, "ok");
 		}
+		failures.incrementAndGet();
 		return CheckResult.failure(1, "simulado");
 	});
 
@@ -73,7 +77,9 @@ class SlowAlertsTest {
 		}
 		definitions.add(new CheckDefinition("sano", CheckType.HTTP, "https://ejemplo.com", 1, 1));
 		scheduler.start(definitions, Map.of());
-		await().until(() -> store.rows.size() == DOWN && sending.get() >= 2);
+		await().until(() -> failures.get() == DOWN && sending.get() >= 2);
+		// los demás ya esperan su turno
+		await().pollDelay(300, TimeUnit.MILLISECONDS).until(() -> true);
 	}
 
 	@Test
@@ -92,7 +98,8 @@ class SlowAlertsTest {
 
 		release.release(100);
 
-		await().until(() -> store.rows.values().stream().allMatch(row -> row.pendingAlert() == null));
+		await().until(() -> store.rows.size() == DOWN
+				&& store.rows.values().stream().allMatch(row -> row.pendingAlert() == null));
 		assertThat(delivered).hasSize(DOWN).doesNotHaveDuplicates();
 	}
 
@@ -119,5 +126,25 @@ class SlowAlertsTest {
 			assertThat(row.status()).isEqualTo(ServiceStatus.DOWN);
 			assertThat(row.pendingAlert()).startsWith("🔴 " + name);
 		});
+	}
+
+	@Test
+	void alPararMientrasEsperaTurnoLoPendienteDelArranqueSigueIgual() throws InterruptedException {
+		Map<String, SavedState> saved = new HashMap<>();
+		List<CheckDefinition> definitions = new ArrayList<>();
+		for (int i = 0; i < DOWN; i++) {
+			saved.put("caido" + i, new SavedState(ServiceStatus.UP, "recuperación sin enviar " + i));
+			definitions.add(new CheckDefinition("caido" + i, CheckType.HTTP, "https://ejemplo.com", 3600, 1));
+		}
+		store.rows.putAll(saved);
+		scheduler.start(definitions, saved);
+		await().until(() -> sending.get() == 2);
+		await().pollDelay(300, TimeUnit.MILLISECONDS).until(() -> true);
+
+		scheduler.stop();
+
+		assertThat(executor.awaitTermination(10, TimeUnit.SECONDS)).isTrue();
+		assertThat(delivered).isEmpty();
+		assertThat(store.rows).isEqualTo(saved);
 	}
 }

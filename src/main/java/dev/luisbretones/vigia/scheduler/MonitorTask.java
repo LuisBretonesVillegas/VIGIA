@@ -1,6 +1,7 @@
 package dev.luisbretones.vigia.scheduler;
 
 import java.util.Objects;
+import java.util.concurrent.Semaphore;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -30,7 +31,12 @@ final class MonitorTask extends AlertingTask {
 
 	MonitorTask(CheckDefinition definition, Check check, ServiceStateMachine machine, AlertNotifier notifier,
 			StateStore store, String pendingAlert) {
-		super(definition.name(), notifier, pendingAlert);
+		this(definition, check, machine, notifier, store, pendingAlert, new Semaphore(1));
+	}
+
+	MonitorTask(CheckDefinition definition, Check check, ServiceStateMachine machine, AlertNotifier notifier,
+			StateStore store, String pendingAlert, Semaphore turns) {
+		super(definition.name(), notifier, pendingAlert, turns);
 		this.definition = definition;
 		this.check = check;
 		this.machine = machine;
