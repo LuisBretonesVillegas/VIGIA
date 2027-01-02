@@ -10,7 +10,8 @@ Wants=network-online.target postgresql.service
 [Service]
 User=vigia
 EnvironmentFile=/etc/vigia/env
-ExecStart=/usr/bin/java -jar /opt/vigia/vigia.jar --vigia.config=/opt/vigia/checks.yml
+# Sin memoria podría seguir en marcha sin vigilar: mejor terminar y que systemd la levante.
+ExecStart=/usr/bin/java -XX:+ExitOnOutOfMemoryError -jar /opt/vigia/vigia.jar --vigia.config=/opt/vigia/checks.yml
 Restart=on-failure
 RestartSec=10
 
