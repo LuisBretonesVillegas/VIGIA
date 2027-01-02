@@ -4,7 +4,8 @@
 # Un trabajo llama a vigia_begin y después a vigia_run con la función que hace y
 # comprueba la copia. Define además:
 #   keep      la deja como definitiva y da valor a $reported y $unreported, lo que
-#             se dice según llegue o no el aviso; si no puede, no termina con 0
+#             se dice según llegue o no el aviso, y a $bytes si sabe cuánto ocupa;
+#             si no puede, no termina con 0
 #   discard   borra lo que ha dejado a medias esta ejecución
 # Una señal puede llegar en cualquier momento: lo que use discard necesita un
 # valor antes de vigia_begin.
@@ -29,17 +30,20 @@ VIGIA_HOME=${VIGIA_HOME:-/root/.vigia}
 # Vigía rechaza un final de hace más de 15 minutos: no pasar de 600
 VIGIA_RETRY_FOR=${VIGIA_RETRY_FOR:-600}
 VIGIA_RETRY_EVERY=${VIGIA_RETRY_EVERY:-30}
+# lo que ocupa la copia, si el trabajo lo sabe. Nunca el del entorno
+bytes=
 
 say() {
 	printf '%s: %s\n' "$job" "$*" >&2
 }
 
 # report RUTA. Un solo run_id y una sola hora de fin en todos los intentos; un
-# inicio (/start) no lleva hora. El token solo lo lee curl, de su archivo: no
-# pasa por variables ni argumentos.
+# inicio (/start) no lleva hora, y solo un éxito lleva el tamaño. El token solo lo
+# lee curl, de su archivo: no pasa por variables ni argumentos.
 report() {
 	local url code left start=0 now=0 data="run_id=$run_id"
 	[ "$1" = /start ] || data+="&finished_at=$finished_at"
+	[ -n "$1" ] || [ -z "$bytes" ] || data+="&bytes=$bytes"
 	url=$(head -n 1 -- "$VIGIA_HOME/url")
 	if [[ ! $url =~ ^https://[0-9.]+(:[0-9]+)?$ ]]; then
 		say "$VIGIA_HOME/url no tiene la forma https://IP:PUERTO; el aviso no ha llegado"
@@ -164,7 +168,8 @@ work() {
 
 keep() {
 	# -n: nunca encima de otro archivo. sync -f asegura también el nombre
-	if mv -nT -- "$partial" "$final" && [ ! -e "$partial" ] && sync -f -- "$final"; then
+	if bytes=$(stat -c %s -- "$partial") && mv -nT -- "$partial" "$final" &&
+		[ ! -e "$partial" ] && sync -f -- "$final"; then
 		reported="volcado guardado y avisado: $final"
 		unreported="el volcado es bueno y está en $final"
 		return 0

@@ -112,6 +112,11 @@ public final class DumpHost {
 		return this;
 	}
 
+	/** Una variable más en el entorno del script. */
+	public void variable(String name, String value) {
+		environment.put(name, value);
+	}
+
 	/** "postgres" o "mariadb", con sus argumentos normales. */
 	public Process startDump(String kind, String id) throws IOException {
 		return kind.equals("postgres")

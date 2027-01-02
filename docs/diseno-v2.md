@@ -982,7 +982,7 @@ No se divide más. Cada commit lleva los tests primero, la suite completa y `seg
 
 | Paso | Commits | Estado |
 |---|---|---|
-| El tamaño llega | 1. V10 (`job_run.bytes`) y API. 2. Los volcados lo envían | Hecho el 1 |
+| El tamaño llega | 1. V10 (`job_run.bytes`) y API. 2. Los volcados lo envían | Hecho |
 | Tamaño anómalo | 3. `anomaly` y `size_since` en el YAML, cálculo y 🔴 | Pendiente |
 | Informe semanal | 4. V11 (`weekly_report`), texto y envío | Pendiente |
 | Guía y cierre | 5. Solo documentación | Pendiente |
