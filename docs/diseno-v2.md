@@ -664,7 +664,7 @@ No se divide más. Cada commit lleva los tests primero, la suite completa y `seg
 | Paso | Commits | Estado |
 |---|---|---|
 | Ejecución atascada | 1. V9, `max_runtime` y motor. 2. Ruta `/start` | Hecho |
-| Parte común | 3. Separar `vigia-job.sh` sin cambiar los volcados | Pendiente |
+| Parte común | 3. Separar `vigia-job.sh` sin cambiar los volcados | Hecho |
 | vzdump | 4. Hook y emisor | Pendiente |
 | rsync y cierre | 5. Script de rsync. 6. Guía y cierre | Pendiente |
 
