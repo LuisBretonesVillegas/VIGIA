@@ -769,21 +769,51 @@ demuestra que la copia se restaure. Un emisor cortado al apagar el equipo pierde
 
 ### rsync: diseño (commit 5)
 
-- **Códigos:** solo 0 es bueno. 23 es siempre un fallo. Con 24 (archivos que desaparecen) repite una vez, y otro 24 es un fallo. Si hay también un
-  error real, rsync da 23 (`cleanup.c`, 236). 25 (límite de borrados), 30 y el resto son fallos.
-- **Un 24 no frena `--delete`:** rsync solo deja de borrar ante errores generales (`generator.c`, 365). Un origen que se desmonta a mitad
-  podría borrar el destino.
-- **Sin montar:** Luis crea una marca con el `id` del trabajo en el origen y otra en el destino. Si falta una o no coincide, no copia y avisa. Se
-  miran antes y después de copiar, y no se copian ni se borran.
-- **Origen vacío**, sin contar la marca: no copia y avisa.
-- **Sin `--delete` por defecto.** Para borrar hay que dar un máximo. Primero va un ensayo con `-n`: si lo supera, no copia nada. La copia real
-  lleva además `--max-delete` y `--delete-delay`, y nunca `--ignore-errors`.
-- Rechaza rutas relativas, iguales o una dentro de otra, y no admite opciones libres de rsync. Envía `start`.
-- **Solo rutas locales o montadas.**
-- **Tests:** códigos 0, 23, 24 dos veces, 24 y luego 0, 25 y 30; cada marca ausente o cambiada; desmontaje a mitad; origen vacío; borrados en el
-  máximo y uno más; rutas con espacios; señal y dos a la vez. En cada rechazo, el destino queda idéntico.
+`vigia-rsync.sh ID ORIGEN DESTINO [MAXIMO_DE_BORRADOS]`, sobre la parte común. Ante la duda, no copia y avisa con `/fail`.
 
-Límite conocido: es un espejo, no un histórico. Un archivo dañado en el origen sustituye al bueno del destino.
+- **Marcas.** Luis crea `.vigia-origen` en el origen y `.vigia-destino` en el destino, con el `id` del trabajo dentro. Si falta una o no coincide, no
+  copia: así se nota un disco sin montar o el disco equivocado. Tienen nombres distintos para que cambiar las dos rutas de orden, que copiaría lo
+  viejo encima de lo nuevo, también se rechace. Ni se copian ni se borran, y el script no las crea nunca.
+- **Origen vacío:** si no hay ningún archivo sin contar las marcas, aunque haya carpetas, no copia. Una carpeta puede ser el destino de un trabajo y el
+  origen de otro, y llevar las dos.
+- **Las carpetas se abren una vez y se usan abiertas** (`/proc/PID/fd/7` y `8`), no por su ruta. Lo que se comprueba es lo que se copia: si se
+  desmonta a mitad, rsync no pasa a ver la carpeta vacía de debajo, ni escribe en ella. Un `umount` normal da "ocupado" mientras dura la copia.
+- **Sin borrar por defecto.** Para borrar hay que dar un máximo, y el orden es este:
+  1. Comprobar las marcas y que haya datos.
+  2. Ensayo con `-n`, que cuenta los borrados. Si pasan del máximo, no copia nada. Tampoco si entre ellos hay una marca: es la
+     carpeta de otro trabajo.
+  3. Copiar **sin** `--delete`.
+  4. Comprobarlo todo otra vez y repetir el recuento.
+  5. Solo borrar: `--delete --delete-delay --existing --ignore-existing --max-delete`. Nunca `--ignore-errors`.
+  6. Comprobar otra vez las carpetas y forzar la escritura en el disco con `sync -f`.
+- **Cambio respecto al plan:** el plan copiaba y borraba en la misma llamada. Un 24 no frena `--delete` (`generator.c`, 365), así que un origen que
+  se vaciara durante una copia de horas podría borrar hasta el máximo. Aparte, el borrado solo llega tras una copia completa y un recuento nuevo.
+- **`rompedor`, dos vueltas.** La primera encontró tres fallos graves en rsync y ninguno en vzdump: la marca del destino contaba como dato, un origen
+  montado dentro del destino se borraba, y un 24 en el ensayo sumaba los borrados dos veces. La segunda, que ese mismo montaje aún pisaba datos sin
+  máximo. Se simplificó a una sola comprobación, probada después con montajes de verdad en los dos sentidos.
+- **Códigos:** solo 0 es bueno. 23 es siempre un fallo. Con 24 (archivos que desaparecen) repite una vez, y otro 24 es un fallo. Al borrar no se
+  repite. Si hay también un error real, rsync da 23 (`cleanup.c`, 236). 25 (límite de borrados), 30 y el resto son fallos.
+- **Rutas:** completas y locales o montadas. Rechaza cualquier argumento de más: no se admiten opciones de rsync, y una ruta con espacios
+  sin comillas se nota.
+- **Una dentro de otra, o la misma:** se busca la carpeta de verdad (`find -samefile`) dentro de la otra, en los dos sentidos. Comparar las rutas
+  no veía un montaje "bind". Cuesta recorrer las dos carpetas una vez más.
+- **`-a` y nada más:** no conserva enlaces duros, ACL ni atributos extendidos.
+- El `start` sale al empezar, con las marcas ya comprobadas. Si la copia acaba antes de que llegue, se corta: el final basta.
+
+Límites conocidos:
+
+- Es un espejo, no un histórico. Un archivo dañado en el origen sustituye al bueno del destino.
+- rsync compara tamaño y fecha, no el contenido: un archivo cambiado sin que cambien los dos no se copia.
+- Las marcas protegen la carpeta donde están. Si dentro del origen hay **otro** disco montado y falta, sus archivos cuentan como borrados: con
+  máximo, lo frena solo ese máximo. Un trabajo por disco.
+- No montar nada **dentro** del destino: lo que haya ahí se trata como copia y, con máximo, se puede borrar hasta ese máximo.
+- Si el origen contiene `/root/.vigia`, los tokens acaban en la copia, y quien la lea puede falsificar avisos. No copiar `/root` con este script.
+- Entre el segundo recuento y el borrado pasan unos segundos. Si el origen se vacía justo ahí, se borra hasta el máximo.
+- Si una carpeta con datos del destino pasa a ser un archivo en el origen, rsync no la quita y sale 🔴 cada vez, hasta borrarla a mano.
+- Aunque no se dé un máximo, si el origen trae una carpeta donde el destino tiene un archivo o un enlace, rsync lo cambia.
+- Un archivo que se está escribiendo mientras se copia puede quedar a medias y rsync dar 0. Las bases de datos van con sus volcados, no con rsync.
+- Se copia antes de borrar: con el destino casi lleno puede fallar aunque borrar hiciera sitio. Sale 🔴 y no se pierde nada.
+- Un corte con `kill -9` puede dejar en el destino un archivo temporal oculto de rsync. Los definitivos no quedan a medias.
 
 > **Pregunta para Luis:** ¿alguna copia usa rsync por SSH? Si es así, hay que ampliar el diseño: hoy no se admite.
 
@@ -793,6 +823,7 @@ Límite conocido: es un espejo, no un histórico. Un archivo dañado en el orige
 - Lanzar vzdump desde un script propio: es más simple, pero saca el horario de Proxmox y pone nuestro código al mando de la copia.
 - `mountpoint` en vez de marcas: no sirve con subcarpetas ni detecta el disco equivocado.
 - Solo `--max-delete`: cuando frena, ya ha borrado hasta el máximo.
+- `--backup-dir` para guardar lo borrado y lo pisado: protegería más, pero llena el disco y hay que limpiarlo. Se puede añadir si Luis lo quiere.
 
 ### Lo que no se puede probar aquí
 

@@ -277,6 +277,13 @@ class VzdumpHookTest {
 		assertThat(node.notes()).isEmpty();
 	}
 
+	@Test
+	void unaMaquinaSinSuFaseFinalNoEsUnExito() throws IOException {
+		untouched(node.backup(job("job-end", good(100), phases("backup-start", "backup-end", 101))));
+
+		awaitFinals("FAIL");
+	}
+
 	// --- nada estropea ni alarga la copia ---
 
 	@Test
