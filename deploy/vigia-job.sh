@@ -39,11 +39,13 @@ say() {
 
 # report RUTA. Un solo run_id y una sola hora de fin en todos los intentos; un
 # inicio (/start) no lleva hora, y solo un éxito lleva el tamaño. El token solo lo
-# lee curl, de su archivo: no pasa por variables ni argumentos.
+# lee curl, de su archivo: no pasa por variables ni argumentos. Deja en $code la
+# última respuesta.
 report() {
-	local url code left start=0 now=0 data="run_id=$run_id"
+	local url left start=0 now=0 data="run_id=$run_id"
 	[ "$1" = /start ] || data+="&finished_at=$finished_at"
 	[ -n "$1" ] || [ -z "$bytes" ] || data+="&bytes=$bytes"
+	code=
 	url=$(head -n 1 -- "$VIGIA_HOME/url")
 	if [[ ! $url =~ ^https://[0-9.]+(:[0-9]+)?$ ]]; then
 		say "$VIGIA_HOME/url no tiene la forma https://IP:PUERTO; el aviso no ha llegado"
@@ -72,7 +74,7 @@ report() {
 		((left > 0 && ${now%%.*} - ${start%%.*} + VIGIA_RETRY_EVERY <= VIGIA_RETRY_FOR)) || break
 		sleep "$VIGIA_RETRY_EVERY"
 	done
-	say "sin respuesta buena (último código: ${code-}): el aviso no ha llegado"
+	say "sin respuesta buena (último código: $code): el aviso no ha llegado"
 	return 1
 }
 

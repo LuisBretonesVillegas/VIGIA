@@ -5,6 +5,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.PosixFilePermissions;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -15,7 +16,8 @@ import java.util.concurrent.TimeUnit;
 /**
  * El NAS: ejecuta el script de deploy/ con bash y curl de verdad. El registro y
  * el reloj de arranque son archivos de la prueba. El doble de curl apunta sus
- * argumentos y el estado guardado en ese momento, y llama al de verdad.
+ * argumentos y el estado guardado en ese momento, y llama al de verdad. El de
+ * date da la hora de la prueba, si la hay.
  */
 public final class HyperBackupHost {
 
@@ -23,7 +25,17 @@ public final class HyperBackupHost {
 			#!/bin/bash
 			printf '%s\\n' "$*" >> "$APUNTES"
 			cat "$VIGIA_HOME"/*.state > "$APUNTES.estado"
-			exec /usr/bin/curl "$@"
+			while [ -e "$APUNTES.espera" ]; do ((SECONDS < 30)) || exit 1; sleep 0.05; done
+			[ -e "$APUNTES.sin-respuesta" ] || exec /usr/bin/curl "$@"
+			/usr/bin/curl "$@" > /dev/null
+			printf 000
+			exit 28
+			""";
+	private static final String DATE = """
+			#!/bin/bash
+			[ -e "$APUNTES.hora" ] || exec /usr/bin/date "$@"
+			[ "$*" = +%s ] && exec cat "$APUNTES.hora"
+			exit 1
 			""";
 
 	public record Result(int exit, String output) {
@@ -35,7 +47,7 @@ public final class HyperBackupHost {
 	private final String id;
 	private final Path proc;
 	private final Path notes;
-	private final Path output;
+	private final Path outputs;
 	private final Map<String, String> environment = new TreeMap<>();
 	private long uptime = 26278;
 
@@ -45,7 +57,7 @@ public final class HyperBackupHost {
 		log = root.resolve("registro del nas.log");
 		proc = root.resolve("proc");
 		notes = Files.writeString(root.resolve("apuntes"), "");
-		output = root.resolve("salida");
+		outputs = Files.createDirectory(root.resolve("salidas"));
 		Files.createDirectories(proc.resolve("sys/kernel/random"));
 		Files.createSymbolicLink(uuid(), Path.of("/proc/sys/kernel/random/uuid"));
 		reboot();
@@ -53,8 +65,10 @@ public final class HyperBackupHost {
 		Files.writeString(home.resolve("api.crt"), certPem);
 		Files.writeString(home.resolve(id + ".header"), "Authorization: Bearer " + token + "\n");
 		Path bin = Files.createDirectory(root.resolve("bin"));
-		Files.setPosixFilePermissions(Files.writeString(bin.resolve("curl"), CURL),
-				PosixFilePermissions.fromString("rwxr-xr-x"));
+		for (Map.Entry<String, String> tool : Map.of("curl", CURL, "date", DATE).entrySet()) {
+			Files.setPosixFilePermissions(Files.writeString(bin.resolve(tool.getKey()), tool.getValue()),
+					PosixFilePermissions.fromString("rwxr-xr-x"));
+		}
 		environment.put("PATH", bin + ":/usr/bin:/bin");
 		environment.put("HOME", home.toString());
 		environment.put("VIGIA_HOME", home.toString());
@@ -83,6 +97,30 @@ public final class HyperBackupHost {
 		Files.writeString(proc.resolve("uptime"), uptime + ".37 1000.00\n");
 	}
 
+	/** La hora que cree tener el NAS. Sin llamarlo, es la de verdad. */
+	public void setClock(Instant now) throws IOException {
+		Files.writeString(Path.of(notes + ".hora"), now.getEpochSecond() + "\n");
+	}
+
+	/** curl espera antes de enviar hasta que se quite. */
+	public void holdSending(boolean hold) throws IOException {
+		flag(".espera", hold);
+	}
+
+	/** El aviso llega a Vigía, pero su respuesta se pierde. */
+	public void loseAnswers(boolean lose) throws IOException {
+		flag(".sin-respuesta", lose);
+	}
+
+	private void flag(String name, boolean on) throws IOException {
+		Path file = Path.of(notes + name);
+		if (on) {
+			Files.writeString(file, "");
+		} else {
+			Files.deleteIfExists(file);
+		}
+	}
+
 	public void append(String text) throws IOException {
 		Files.writeString(log, text, StandardOpenOption.CREATE, StandardOpenOption.APPEND);
 	}
@@ -95,6 +133,7 @@ public final class HyperBackupHost {
 		List<String> command = new ArrayList<>(
 				List.of("/bin/bash", Path.of("deploy", "vigia-hyperbackup.sh").toAbsolutePath().toString()));
 		command.addAll(List.of(arguments));
+		Path output = Files.createTempFile(outputs, "salida", "");
 		ProcessBuilder builder = new ProcessBuilder(command).redirectErrorStream(true).redirectOutput(output.toFile());
 		builder.environment().clear();
 		builder.environment().putAll(environment);

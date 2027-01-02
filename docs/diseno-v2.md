@@ -1462,7 +1462,7 @@ la fila de la 2.5 dice "Outbox hacia Alertmanager" y "La alerta llega aunque Ale
 
 ## Hyper Backup (entrega 2.3)
 
-**Estado: paso 1 hecho el 2027-01-02 con la salida real de la sonda. Faltan los pasos 2 y 3. Nada está instalado ni probado en el NAS.**
+**Estado: paso 1 hecho el 2027-01-02. Paso 2 cerrado con un límite conocido: en un orden raro, un error se puede perder en silencio. Falta el paso 3. Nada está instalado ni probado en el NAS.**
 
 Plan aprobado el 2027-01-02 por el Claude de Windows con permiso de Luis. Todas las decisiones de esta sección son **por Claude con permiso de
 Luis, pendientes de que lo revise**. Esta sección basta para construir la entrega sin haber visto la conversación en que se decidió.
@@ -1477,14 +1477,14 @@ Tres como mucho. Cada commit lleva los tests primero, la suite completa y `segur
 |---|---|---|
 | Antes | Luis ejecuta la sonda y entrega su salida | Hecho a mano el 2027-01-02. Falta la de las 03:33 |
 | 1. Lector, estado y aviso | `deploy/vigia-hyperbackup.sh`, con las líneas reales tapadas como datos de los tests | Hecho, con `HyperBackupScriptTest` |
-| 2. Romperlo | Contra la API real de Vigía en los tests: reinicio, rotación, truncado, línea a medias, saltos de reloj, Vigía caída, 422 y dos ejecuciones a la vez. Después, `rompedor` | Sin empezar |
+| 2. Romperlo | Contra la API real de Vigía en los tests: reinicio, rotación, truncado, línea a medias, saltos de reloj, Vigía caída, 422 y dos ejecuciones a la vez. Después, `rompedor` | Cerrado con un límite conocido. `HyperBackupAlertTest` y, en `regression/`, `HyperBackupClockLosesNoAlertTest` y `HyperBackupUnansweredHourTest`. `rompedor` encontró tres fallos: dos arreglados y uno aceptado |
 | 3. Guía y cierre | Instalar, probar, rotar el token y volver atrás | Sin empezar |
 
 **Por qué se esperó:** el formato, las herramientas y los permisos del NAS deciden el script, y `CLAUDE.md` cierra la 2.3 con "el parser pasa con
 líneas reales del log". Construir con un formato supuesto daría tests verdes que no prueban nada.
 
-**Dos NAS** (pedido por Luis el 2027-01-02): el mismo script, sin editarlo, sirve en los dos. El `id` y el prefijo son argumentos, el estado va separado por `id`, y cada NAS tiene su
-token y su trabajo en el YAML. Una tarea de Hyper Backup por NAS.
+**Solo en el NAS 1** (corregido por Luis el 2027-01-02): el segundo NAS tiene otra función y no manda nada a Hetzner, así que no lleva este script. El `id` y el prefijo siguen siendo
+argumentos, porque no cuestan nada.
 
 ### Lo que se sabe
 
@@ -1527,7 +1527,6 @@ De la sonda ejecutada a mano en el NAS 1 el 2027-01-02 a las 15:49, y de un regi
 | El texto de una copia cancelada, de una parcial y de una integridad con errores | No están en el registro. El script calla si no es nivel `err`, y avisa el plazo |
 | Si Hyper Backup escribe otros corchetes, por ejemplo con archivos borrados | Al verlos: hasta entonces, esa copia buena no cuenta y sale 🔴 por plazo |
 | Qué cambia al pasar a DSM 7.2.2, que Luis tiene pendiente | **Repetir la sonda después de actualizar** |
-| El formato en el segundo NAS, y el prefijo de su tarea | La misma sonda en él, cambiando `TAREA` |
 | Si una actualización de DSM conserva `/root` | Sin paso: si lo borra, sale 🔴 por plazo |
 | Los nombres exactos de los menús de DSM | Al crear la tarea |
 
@@ -1578,11 +1577,27 @@ El prefijo de la tarea (`[WebDAV][Hetzner offsite]`) es un argumento y se compar
   silencio.
 - **Hora enviada:** la del NAS al detectar el final, hasta 10 minutos después del real. Al reintentar se calcula como "ahora menos los segundos transcurridos según el arranque", que no
   cambian si salta el reloj.
-- **Reintentos:** uno por pasada, con el mismo `run_id`, guardado antes de enviar. A los 15 minutos se abandona. Un final nuevo sustituye al pendiente.
+- **Reintentos:** uno por pasada, con el mismo `run_id`, guardado antes de enviar. Un final nuevo sustituye al pendiente.
+  - **Un éxito se abandona a los 15 minutos:** uno viejo no puede contar como nuevo.
+  - **Un fallo no se abandona** (decidido el 2027-01-02): se intenta hasta que entra o hasta que llega un final nuevo. La API rechaza lo que acabó hace más de 15 minutos, así que pasados
+    10 el script manda la hora del envío: con "hace 10 minutos" no entraba si además el reloj iba atrasado. No tapa un éxito posterior: si el script lo ha visto, el fallo ya no existe; si pudo no verlo (reinicio, rotación, parada), lo olvida.
+- **Cada aviso lleva una hora posterior a la del último que Vigía pudo aceptar,** que también se guarda. Cuentan los intentos sin respuesta, porque pudo llegar, y no los rechazados (4xx). Sin eso, si el reloj se atrasaba unos minutos entre un éxito y un error, Vigía los tomaba
+  por cambiados de orden: respondía 204 y el error no contaba. Solo corrige hasta 20 minutos, lo que puede separar dos horas aceptadas; con más, manda el reloj.
 - **Límite conocido:** a una pasada cada 5 minutos, perder una ya deja la lectura al borde de los 10. Si además acaba ahí la copia, sale un 🔴 falso.
-- **Límite conocido, para que lo decida Luis:** el plazo no cubre un error que llega después de un éxito ya avisado, como una integridad mala. Si ese aviso no entra en 15 minutos, o antes
-  hay un reinicio o una rotación, se olvida, y la copia buena siguiente lo deja en silencio. Arreglarlo es conservar el fallo más tiempo.
-- **Límite conocido:** si el reloj se atrasa unos minutos entre un éxito y un error posterior, Vigía los toma por cambiados de orden y el error no cuenta. Se prueba en el paso 2.
+- **Límite conocido:** el plazo no cubre un error que llega después de un éxito ya avisado, como una integridad mala. Si Vigía no lo recibe antes de un reinicio, una rotación o una
+  parada de más de 10 minutos, se olvida, y la copia buena siguiente lo deja en silencio.
+- **Límite conocido: un error se puede perder en silencio.** Aceptado por Claude con permiso de Luis, pendiente de que lo revise. El orden exacto:
+  1. Vigía acepta un éxito con el reloj del NAS 4 minutos adelantado, y el script se guarda esa hora.
+  2. Vigía cae. El reloj salta a 30 minutos adelantado y aparece un error: se intenta enviar y no hay respuesta.
+  3. Vigía vuelve y el reloj queda 9 minutos atrasado. Llega otro error, que sustituye al pendiente.
+  4. La hora del intento sin respuesta ha pisado la del éxito aceptado. Queda a más de 20 minutos de la actual, así que ya no se compara con ella, y el error sale con una hora anterior a la
+     del éxito. Vigía responde 204 y no lo cuenta: **no hay 🔴, y el script cree que ha avisado.** La copia buena siguiente lo deja enterrado.
+
+  También pasa si al éxito aceptado se le pierde la respuesta y hay una hora disparatada de por medio: suya, al repetirse, o de un final anterior. **Se acepta porque** exige varios saltos de reloj seguidos con Vigía caída en medio, y
+  cada arreglo complica más el script: este fallo lo introdujo uno. **El arreglo sería,** sin probar, guardar por separado la hora aceptada y la dudosa, y comparar con cada una. No cubre por sí
+  solo estas variantes.
+- **Límite conocido, menor** (aceptado igual): si un final sin respuesta llevaba el reloj unos 24 minutos adelantado, el éxito que llega justo al corregirlo recibe 422 hasta que se abandona:
+  🔴 falso al vencer el plazo.
 - **Si no se puede guardar el estado** no se envía nada: se repetiría el mismo final en cada pasada. Avisa el plazo.
 - **NAS en el año 2000:** el certificado aún no sería válido y `curl` no conectaría. Con un desfase menor, la API da 422 (más de 15 minutos de atraso o más de 5 de adelanto). No llega
   nada y avisa el plazo. No se usa `-k` ni se corrige la hora a escondidas. Luis debe revisar NTP en DSM.
@@ -1738,11 +1753,11 @@ A 2027-01-02. **Cerrada en el código no es cerrada de verdad:** nada de la v2 e
 | Entrega | Estado |
 |---|---|
 | 2.0, 2.1, 2.2, 2.4 y 2.5 | Cerradas en el código, con su suite en verde |
-| 2.3 | Paso 1 hecho: el script lee el registro y avisa. Faltan romperlo contra Vigía entera y la guía |
+| 2.3 | Pasos 1 y 2 cerrados, el 2 con un límite conocido. Falta la guía |
 
 **Falta:**
 
-- **Los pasos 2 y 3 de la 2.3,** la sonda a las 03:33 y repetirla al pasar a DSM 7.2.2: sección "Hyper Backup (entrega 2.3)".
+- **El paso 3 de la 2.3,** la sonda a las 03:33 y repetirla al pasar a DSM 7.2.2: sección "Hyper Backup (entrega 2.3)".
 - **Instalar:** "Antes de instalar" y después "Conectar los trabajos".
 - **Pruebas a mano:** los volcados con los programas reales (pasos G, H e I), Proxmox y rsync (K a U, con el plazo vencido real), tamaños e informe (V a Z), y las 12 de "Pruebas a mano, en
   orden" de la 2.5.
@@ -1759,5 +1774,5 @@ A 2027-01-02. **Cerrada en el código no es cerrada de verdad:** nada de la v2 e
 
 1. Luis deja correr la sonda a las 03:33 y mira si el Programador permite cada 5 minutos. No depende de instalar nada.
 2. A la vez, puede instalar Vigía sin trabajos y conectar un primer volcado. La 2.3 no hace falta para eso.
-3. Construir los pasos 2 y 3 de la 2.3.
+3. Construir el paso 3 de la 2.3.
 4. Instalar el script en el NAS solo cuando Vigía ya esté en marcha y otro trabajo avise bien.
