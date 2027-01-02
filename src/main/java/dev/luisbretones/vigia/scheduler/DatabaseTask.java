@@ -18,6 +18,7 @@ final class DatabaseTask extends AlertingTask {
 
 	private final Runnable probe;
 	private final ServiceStateMachine machine = new ServiceStateMachine(3);
+	private boolean answers;
 
 	DatabaseTask(Runnable probe, AlertNotifier notifier) {
 		super("base de datos", notifier, null);
@@ -26,7 +27,7 @@ final class DatabaseTask extends AlertingTask {
 
 	@Override
 	void examine() {
-		boolean answers = probeAnswers();
+		answers = probeAnswers();
 		if (Thread.currentThread().isInterrupted()) {
 			logSafely(() -> log.info("comprobación de la base descartada: Vigía se está parando"));
 			return;
@@ -43,6 +44,11 @@ final class DatabaseTask extends AlertingTask {
 			changePending(alertIfRecovered);
 		}
 		saveAndSend();
+	}
+
+	@Override
+	boolean healthy() {
+		return answers;
 	}
 
 	@Override

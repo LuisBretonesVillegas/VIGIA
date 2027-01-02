@@ -6,6 +6,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 
 import javax.sql.DataSource;
 
@@ -26,6 +28,7 @@ import dev.luisbretones.vigia.api.CheckinServer;
 import dev.luisbretones.vigia.config.CheckDefinition;
 import dev.luisbretones.vigia.config.ChecksConfigLoader;
 import dev.luisbretones.vigia.config.VigiaConfig;
+import dev.luisbretones.vigia.heartbeat.HeartbeatClient;
 import dev.luisbretones.vigia.job.JobDeadlineCheck;
 import dev.luisbretones.vigia.job.JobDefinition;
 import dev.luisbretones.vigia.job.JobState;
@@ -40,6 +43,7 @@ import dev.luisbretones.vigia.persistence.JdbcStateStore;
 import dev.luisbretones.vigia.persistence.JdbcWatchStore;
 import dev.luisbretones.vigia.scheduler.CheckFactory;
 import dev.luisbretones.vigia.scheduler.CheckScheduler;
+import dev.luisbretones.vigia.scheduler.HeartbeatTask;
 import dev.luisbretones.vigia.scheduler.JobScheduler;
 import dev.luisbretones.vigia.startup.DatabaseWaiter;
 import dev.luisbretones.vigia.state.SavedState;
@@ -56,6 +60,7 @@ class VigiaRunner implements ApplicationRunner, DisposableBean {
 	private CheckScheduler scheduler;
 	private JobScheduler jobScheduler;
 	private CheckinServer server;
+	private ScheduledExecutorService heartbeats;
 	private boolean stopped;
 
 	VigiaRunner(Environment environment, Flyway flyway, DataSource dataSource) {
@@ -86,6 +91,7 @@ class VigiaRunner implements ApplicationRunner, DisposableBean {
 		rejectMigrationPassword();
 		List<String> names = definitions.stream().map(CheckDefinition::name).toList();
 		AlertNotifier notifier = buildNotifier();
+		Runnable beat = HeartbeatClient.from(secretSetting("VIGIA_HEARTBEAT_URL")).orElse(null);
 		StateStore store = new JdbcStateStore(dataSource);
 		JdbcWatchStore watchStore = new JdbcWatchStore(dataSource);
 		JobStateStore jobStateStore = new JdbcJobStateStore(dataSource);
@@ -103,7 +109,7 @@ class VigiaRunner implements ApplicationRunner, DisposableBean {
 			// después de retirar: así no se carga el estado viejo de un retirado
 			savedJobs.putAll(jobStateStore.loadAll());
 		});
-		startScheduler(notifier, store, config, saved, watchStore, jobStateStore, savedJobs, clock, api);
+		startScheduler(notifier, store, config, saved, watchStore, jobStateStore, savedJobs, clock, api, beat);
 		log.info("Vigía en marcha: {} checks y {} trabajos cargados desde {}", definitions.size(), jobIds.size(),
 				configPath);
 	}
@@ -147,7 +153,7 @@ class VigiaRunner implements ApplicationRunner, DisposableBean {
 
 	private synchronized void startScheduler(AlertNotifier notifier, StateStore store, VigiaConfig config,
 			Map<String, SavedState> saved, JdbcWatchStore watchStore, JobStateStore jobStateStore,
-			Map<String, JobState> savedJobs, Clock clock, ApiSettings api) {
+			Map<String, JobState> savedJobs, Clock clock, ApiSettings api, Runnable beat) {
 		// destroy() llega desde otro hilo, quizá mientras se esperaba a la base
 		if (stopped) {
 			throw new IllegalStateException("Vigía se ha parado antes de empezar a vigilar");
@@ -167,11 +173,19 @@ class VigiaRunner implements ApplicationRunner, DisposableBean {
 			server = new CheckinServer(api, config.tokens(), jobScheduler.receiver(runStore), clock);
 			jobScheduler.keepOpen(server::open);
 		}
+		if (beat != null) {
+			// al final, con todas las tareas ya programadas, y en su propio hilo
+			heartbeats = Executors.newSingleThreadScheduledExecutor();
+			heartbeats.scheduleWithFixedDelay(new HeartbeatTask(scheduler, jobScheduler, beat), 0, 1, TimeUnit.MINUTES);
+		}
 	}
 
 	@Override
 	public synchronized void destroy() {
 		stopped = true;
+		if (heartbeats != null) {
+			heartbeats.shutdownNow();
+		}
 		// primero: un aviso que esté entrando termina de guardarse
 		if (server != null) {
 			server.stop();
@@ -185,8 +199,8 @@ class VigiaRunner implements ApplicationRunner, DisposableBean {
 	}
 
 	private AlertNotifier buildNotifier() {
-		String token = telegramSetting("VIGIA_TG_TOKEN");
-		String chatId = telegramSetting("VIGIA_TG_CHAT");
+		String token = secretSetting("VIGIA_TG_TOKEN");
+		String chatId = secretSetting("VIGIA_TG_CHAT");
 		if (token == null || token.isBlank() || chatId == null || chatId.isBlank()) {
 			log.warn("VIGIA_TG_TOKEN/VIGIA_TG_CHAT sin definir: las alertas solo saldrán por el log");
 			return new LogNotifier();
@@ -195,7 +209,7 @@ class VigiaRunner implements ApplicationRunner, DisposableBean {
 	}
 
 	/** Spring toma "${" por una referencia y enseña el valor si no la resuelve. */
-	private String telegramSetting(String name) {
+	private String secretSetting(String name) {
 		try {
 			return environment.getProperty(name);
 		} catch (IllegalArgumentException e) {

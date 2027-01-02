@@ -1,5 +1,7 @@
 package dev.luisbretones.vigia.scheduler;
 
+import java.time.Duration;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -24,6 +26,9 @@ import dev.luisbretones.vigia.state.StateStore;
 public final class CheckScheduler {
 
 	private static final int DATABASE_INTERVAL_SECONDS = 30;
+	// cuánto pueden callar sin que se pare el latido
+	private static final Duration CHECK_MARGIN = Duration.ofMinutes(5);
+	private static final Duration DATABASE_SILENCE = Duration.ofMinutes(2);
 	private static final SavedState NEVER_SAVED = new SavedState(ServiceStatus.UP, null);
 
 	// como con dos hilos: más a la vez dejarían sin conexión a la sonda y a los
@@ -35,6 +40,7 @@ public final class CheckScheduler {
 	private final ScheduledExecutorService executor;
 	private final Function<CheckDefinition, Check> checkFactory;
 	private ScheduledExecutorService databaseExecutor;
+	private final List<Vital> vitals = new ArrayList<>();
 
 	public CheckScheduler(AlertNotifier notifier, StateStore store, ScheduledExecutorService executor) {
 		this(notifier, store, executor, CheckFactory::create);
@@ -65,15 +71,18 @@ public final class CheckScheduler {
 		}
 		// el intervalo cuenta desde que acaba cada check: tras un bloqueo largo, los
 		// atrasados no salen de golpe ni toman un parpadeo por una caída
-		tasks.forEach((definition, task) -> executor.scheduleWithFixedDelay(task, 0, definition.intervalSeconds(),
-				TimeUnit.SECONDS));
+		tasks.forEach((definition, task) -> {
+			vitals.add(new Vital(task, Duration.ofSeconds(definition.intervalSeconds()).plus(CHECK_MARGIN)));
+			executor.scheduleWithFixedDelay(task, 0, definition.intervalSeconds(), TimeUnit.SECONDS);
+		});
 	}
 
 	/** Vigila la base en su propio executor. Se llama después de start(). */
 	public void watchDatabase(Runnable probe, ScheduledExecutorService databaseExecutor) {
 		this.databaseExecutor = databaseExecutor;
-		databaseExecutor.scheduleWithFixedDelay(new DatabaseTask(probe, notifier), 0, DATABASE_INTERVAL_SECONDS,
-				TimeUnit.SECONDS);
+		DatabaseTask task = new DatabaseTask(probe, notifier);
+		vitals.add(new Vital(task, DATABASE_SILENCE));
+		databaseExecutor.scheduleWithFixedDelay(task, 0, DATABASE_INTERVAL_SECONDS, TimeUnit.SECONDS);
 	}
 
 	public void stop() {
@@ -81,5 +90,10 @@ public final class CheckScheduler {
 		if (databaseExecutor != null) {
 			databaseExecutor.shutdownNow();
 		}
+	}
+
+	/** Lo que tiene que seguir en marcha para que Vigía dé señales de vida. */
+	List<Vital> vitals() {
+		return List.copyOf(vitals);
 	}
 }

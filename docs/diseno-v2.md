@@ -1160,13 +1160,18 @@ No se divide más. Cada commit lleva los tests primero, la suite completa y `seg
 
 | Paso | Commits | Estado |
 |---|---|---|
-| 1. Entrega sin frenar | 1. Un hilo por check. 2. Una alerta que Telegram rechaza no atasca a las demás | Pendiente |
-| 2. Latido y memoria | 3. Latido hacia un servicio externo. 4. `-XX:+ExitOnOutOfMemoryError` en la unidad | Pendiente |
+| 1. Entrega sin frenar | 1. Un hilo por check. 2. Una alerta que Telegram rechaza no atasca a las demás | Hecho |
+| 2. Latido y memoria | 3. Latido hacia un servicio externo. 4. `-XX:+ExitOnOutOfMemoryError` en la unidad | Hecho |
 | 3. Métricas | 5. `GET /metrics` en la API que ya existe | Pendiente |
 | 4. Espejo de Alertmanager y cierre | 6. Espejo. 7. Guía y cierre | Pendiente |
 
 `rompedor` da una vuelta **al final del paso 1**, porque toca todos los avisos, y otra **al final del paso 4**, sobre los pasos 2 a 4. Al segundo fallo
 grave en el mismo sitio, se simplifica.
+
+**Paso 1, hecho el 2027-01-02.** `rompedor` encontró un fallo grave: con la base lenta, una caída general dejaba avisos enviados sin borrar y se repetían al reiniciar. Corregido
+en un commit propio, con su test. La segunda vuelta, solo sobre el arreglo, no encontró nada.
+
+**Paso 2, hecho el 2027-01-02.** El latido queda apagado hasta que Luis lo configure. `rompedor` lo mirará al final del paso 4. Los pasos 3 y 4 van en otra sesión.
 
 ### Quién avisa: Telegram directo
 
@@ -1215,7 +1220,7 @@ Solo late si Vigía está vigilando de verdad. Cuenta pasadas **terminadas bien*
 | La sonda de la base ha acertado | 2 min |
 | Todos los trabajos se han leído, y las demás tareas han terminado su pasada | 5 min |
 | La API está abierta, si está configurada | 5 min |
-| Ningún aviso lleva sin entregarse | 30 min |
+| Ningún aviso lleva sin entregarse, ni una recuperación esperando a guardarse | 30 min |
 | Vigía lleva en marcha | 3 min: así un bucle de reinicios no parece salud |
 
 Cuando deja de latir, el log dice por qué, una vez por motivo.
@@ -1271,7 +1276,7 @@ Comprobado en el código de la v0.35.1:
 |---|---|
 | Instalar el jar sin configurar nada nuevo: una caída y una recuperación llegan como siempre | 1 |
 | El latido contra un servicio real: que avise al parar Vigía y al apagar el host | 2 |
-| La opción de memoria con el Java del LXC | 3 |
+| La opción de memoria con el Java del LXC. Apuntar `java -version` y tenerlo al día: los topes que evitan que otro agote la memoria son suyos | 3 |
 | Prometheus leyendo `/metrics` con su token y la CA | 4 |
 | Alertmanager de verdad: caída, recuperación y reinicio a mitad. Aquí se prueba con uno simulado | 5 |
 

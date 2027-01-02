@@ -6,6 +6,7 @@ import org.slf4j.LoggerFactory;
 import dev.luisbretones.vigia.alert.AlertNotifier;
 import dev.luisbretones.vigia.state.AlertEvent;
 import dev.luisbretones.vigia.state.ServiceStateMachine;
+import dev.luisbretones.vigia.state.ServiceStatus;
 
 /**
  * Abre la API y, si no puede, lo reintenta en cada pasada. No abrirla no puede
@@ -38,6 +39,11 @@ final class ApiTask extends AlertingTask {
 			changePending(alertIfRecovered);
 		}
 		saveAndSend();
+	}
+
+	@Override
+	boolean healthy() {
+		return machine.status() == ServiceStatus.UP;
 	}
 
 	@Override

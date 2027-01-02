@@ -100,6 +100,17 @@ final class JobRound extends AlertingTask {
 	}
 
 	@Override
+	boolean healthy() {
+		return tasks.values().stream().allMatch(JobTask::lastPassGood);
+	}
+
+	/** También los avisos de sus trabajos. */
+	@Override
+	boolean undelivered() {
+		return super.undelivered() || tasks.values().stream().anyMatch(JobTask::undelivered);
+	}
+
+	@Override
 	void store(String pendingAlert) {
 		// vacío a propósito: no hay nada que guardar, tras un reinicio se vuelve a
 		// contar

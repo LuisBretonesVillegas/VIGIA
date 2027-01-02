@@ -37,6 +37,10 @@ abstract class AlertingTask implements Runnable {
 	// que falta por avisar (null si no falta ninguno)
 	private boolean incidentOpen;
 	private Class<?> unsentFailure;
+	// lo que mira el latido, desde otro hilo. Solo los cambia el hilo de la tarea
+	private volatile long goodPasses;
+	private volatile boolean lastPassGood;
+	private volatile boolean undelivered;
 
 	AlertingTask(String name, AlertNotifier notifier, String pendingAlert) {
 		this(name, notifier, pendingAlert, new Semaphore(1));
@@ -56,14 +60,24 @@ abstract class AlertingTask implements Runnable {
 	/** Guarda el estado actual junto con la alerta pendiente (null si no hay). */
 	abstract void store(String pendingAlert);
 
+	/** Si la pasada que acaba de terminar ha podido vigilar lo suyo. */
+	boolean healthy() {
+		return true;
+	}
+
 	/** La red final: envuelve la pasada entera. */
 	@Override
 	public final void run() {
 		sendFailed = false;
+		lastPassGood = false;
 		try {
 			try {
 				runOnce();
 				incidentOpen = false;
+				if (healthy()) {
+					lastPassGood = true;
+					goodPasses = goodPasses + 1;
+				}
 			} catch (Throwable e) {
 				noteIncident(e);
 				logSafely(() -> log.error("fallo interno en la pasada de '{}': {}", name, typeOf(e)));
@@ -81,7 +95,27 @@ abstract class AlertingTask implements Runnable {
 		} catch (Throwable e) {
 			// ha fallado la propia red: queda apuntado y avisa la pasada siguiente
 			noteIncident(e);
+		} finally {
+			undelivered = pendingAlert != null || heldRecovery != null || unsentFailure != null || sendFailed;
 		}
+	}
+
+	final String name() {
+		return name;
+	}
+
+	/** Cuántas pasadas han terminado bien desde el arranque. */
+	final long goodPasses() {
+		return goodPasses;
+	}
+
+	final boolean lastPassGood() {
+		return lastPassGood;
+	}
+
+	/** Si al acabar la última pasada quedaba algún aviso sin entregar. */
+	boolean undelivered() {
+		return undelivered;
 	}
 
 	private void runOnce() {

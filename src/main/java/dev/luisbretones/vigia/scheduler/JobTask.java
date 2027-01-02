@@ -188,6 +188,11 @@ final class JobTask extends AlertingTask {
 	}
 
 	@Override
+	boolean healthy() {
+		return lastReadSucceeded;
+	}
+
+	@Override
 	void store(String pendingAlert) {
 		store.save(job.id(), new JobState(machine.status(), pendingAlert, successAtFall));
 	}

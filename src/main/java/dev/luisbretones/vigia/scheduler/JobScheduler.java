@@ -1,7 +1,9 @@
 package dev.luisbretones.vigia.scheduler;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -29,6 +31,8 @@ import dev.luisbretones.vigia.state.ServiceStatus;
 public final class JobScheduler {
 
 	private static final int INTERVAL_SECONDS = 60;
+	// cuánto pueden callar sin que se pare el latido
+	private static final Duration MAX_SILENCE = Duration.ofMinutes(5);
 
 	private final AlertNotifier notifier;
 	private final ScheduledExecutorService executor;
@@ -36,6 +40,7 @@ public final class JobScheduler {
 	private final Map<JobDefinition, JobTask> watched = new HashMap<>();
 	private JobRound round;
 	private ScheduledExecutorService reports;
+	private final List<Vital> vitals = new ArrayList<>();
 
 	public JobScheduler(AlertNotifier notifier, ScheduledExecutorService executor) {
 		this(notifier, executor, System::nanoTime);
@@ -48,7 +53,8 @@ public final class JobScheduler {
 	}
 
 	public void start(RetirementStore store) {
-		executor.scheduleWithFixedDelay(new RetirementTask(store, notifier), 0, INTERVAL_SECONDS, TimeUnit.SECONDS);
+		executor.scheduleWithFixedDelay(vital(new RetirementTask(store, notifier)), 0, INTERVAL_SECONDS,
+				TimeUnit.SECONDS);
 	}
 
 	/** Vigila los plazos de los trabajos declarados. */
@@ -67,7 +73,7 @@ public final class JobScheduler {
 		// una sola pasada para todos: así una base caída da un aviso y no uno por
 		// trabajo
 		round = new JobRound(tasks, notifier, nanoTime);
-		executor.scheduleWithFixedDelay(round, 0, INTERVAL_SECONDS, TimeUnit.SECONDS);
+		executor.scheduleWithFixedDelay(vital(round), 0, INTERVAL_SECONDS, TimeUnit.SECONDS);
 	}
 
 	/** Quien guarda los avisos de los trabajos. Se llama después de watch(). */
@@ -99,7 +105,7 @@ public final class JobScheduler {
 	public void keepOpen(Runnable open) {
 		ApiTask task = new ApiTask(open, notifier);
 		task.run();
-		executor.scheduleWithFixedDelay(task, INTERVAL_SECONDS, INTERVAL_SECONDS, TimeUnit.SECONDS);
+		executor.scheduleWithFixedDelay(vital(task), INTERVAL_SECONDS, INTERVAL_SECONDS, TimeUnit.SECONDS);
 	}
 
 	/**
@@ -110,7 +116,7 @@ public final class JobScheduler {
 		reports = own;
 		List<String> ids = watched.keySet().stream().map(JobDefinition::id).sorted().toList();
 		Supplier<Map<String, JobSummary>> summaries = round == null ? Map::of : round::summaries;
-		own.scheduleWithFixedDelay(new ReportTask(ids, summaries, store, clock, notifier), 0, INTERVAL_SECONDS,
+		own.scheduleWithFixedDelay(vital(new ReportTask(ids, summaries, store, clock, notifier)), 0, INTERVAL_SECONDS,
 				TimeUnit.SECONDS);
 	}
 
@@ -119,5 +125,15 @@ public final class JobScheduler {
 		if (reports != null) {
 			reports.shutdownNow();
 		}
+	}
+
+	/** Lo que tiene que seguir en marcha para que Vigía dé señales de vida. */
+	List<Vital> vitals() {
+		return List.copyOf(vitals);
+	}
+
+	private AlertingTask vital(AlertingTask task) {
+		vitals.add(new Vital(task, MAX_SILENCE));
+		return task;
 	}
 }
