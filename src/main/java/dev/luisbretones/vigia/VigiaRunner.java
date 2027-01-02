@@ -152,7 +152,9 @@ class VigiaRunner implements ApplicationRunner, DisposableBean {
 		if (stopped) {
 			throw new IllegalStateException("Vigía se ha parado antes de empezar a vigilar");
 		}
-		scheduler = new CheckScheduler(notifier, store, Executors.newScheduledThreadPool(2));
+		// un hilo por check: uno que espera a Telegram no frena a los demás
+		int threads = Math.max(1, config.checks().size());
+		scheduler = new CheckScheduler(notifier, store, Executors.newScheduledThreadPool(threads));
 		scheduler.start(config.checks(), saved);
 		// en un hilo propio: una base colgada no frena los checks, ni al revés
 		scheduler.watchDatabase(new JdbcDatabaseProbe(dataSource), Executors.newSingleThreadScheduledExecutor());

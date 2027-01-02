@@ -3,6 +3,7 @@ package dev.luisbretones.vigia.persistence;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.Semaphore;
 
 import javax.sql.DataSource;
 
@@ -18,6 +19,8 @@ import dev.luisbretones.vigia.state.StateStore;
 public final class JdbcStateStore implements StateStore {
 
 	private final JdbcTemplate jdbc;
+	// con un hilo por check, la sonda y los trabajos podrían quedarse sin conexión
+	private final Semaphore saves = new Semaphore(2, true);
 
 	public JdbcStateStore(DataSource dataSource) {
 		this.jdbc = new JdbcTemplate(dataSource);
@@ -35,6 +38,16 @@ public final class JdbcStateStore implements StateStore {
 
 	@Override
 	public void save(String checkName, SavedState state) {
+		// sin cortar la espera al parar: lo que ya ha cambiado se guarda
+		saves.acquireUninterruptibly();
+		try {
+			write(checkName, state);
+		} finally {
+			saves.release();
+		}
+	}
+
+	private void write(String checkName, SavedState state) {
 		jdbc.update("""
 				INSERT INTO check_state (check_name, status, pending_alert, updated_at)
 				VALUES (?, ?, ?, now())

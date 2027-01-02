@@ -8,6 +8,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 
 import dev.luisbretones.vigia.alert.AlertNotifier;
+import dev.luisbretones.vigia.alert.TwoAtATime;
 import dev.luisbretones.vigia.check.Check;
 import dev.luisbretones.vigia.config.CheckDefinition;
 import dev.luisbretones.vigia.state.SavedState;
@@ -49,12 +50,13 @@ public final class CheckScheduler {
 	 */
 	public void start(List<CheckDefinition> definitions, Map<String, SavedState> saved) {
 		// primero se crean todas: si una falla, no queda ninguna programada
+		AlertNotifier inTurns = new TwoAtATime(notifier);
 		Map<CheckDefinition, MonitorTask> tasks = new LinkedHashMap<>();
 		for (CheckDefinition definition : definitions) {
 			SavedState state = saved.getOrDefault(definition.name(), NEVER_SAVED);
 			tasks.put(definition,
 					new MonitorTask(definition, checkFactory.apply(definition),
-							new ServiceStateMachine(definition.failuresBeforeAlert(), state.status()), notifier, store,
+							new ServiceStateMachine(definition.failuresBeforeAlert(), state.status()), inTurns, store,
 							state.pendingAlert()));
 		}
 		// el intervalo cuenta desde que acaba cada check: tras un bloqueo largo, los

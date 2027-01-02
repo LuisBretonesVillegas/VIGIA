@@ -1186,9 +1186,10 @@ Vigía manda por Telegram. Queda **pendiente de que lo decida**, con Alertmanage
 check que avisa. Su pasada sigue siendo la misma, en un solo hilo: guardar, enviar, borrar lo pendiente. Por eso no cambia ninguna garantía: el orden dentro
 del check, que no se repita, que una recuperación espere a guardarse y que una caída no espere.
 
-- **Dos envíos y dos guardados de checks a la vez**, como con los dos hilos. Así la base no necesita más conexiones y una caída general no manda más mensajes de
-  golpe a Telegram, que limita a quien envía demasiados. Esperan su turno solo los que avisan o guardan, por orden de llegada.
+- **Dos envíos y dos guardados de checks a la vez**, como con los dos hilos. Así la base no necesita más conexiones y una caída general no abre más envíos
+  a la vez. No limita el ritmo: si Telegram responde 429, se reintenta en la pasada siguiente. Esperan su turno solo los que avisan o guardan, por orden de llegada.
 - **Descartado un hilo de entrega aparte:** lo pendiente lo tocarían dos hilos, y habría que proteger con cerrojos justo lo que no puede perderse ni repetirse.
+- **Límite:** con Telegram colgado y 11 checks caídos, el último espera unos 50 s su turno, como antes. Los sanos no esperan.
 - Los trabajos ya iban en otro hilo, uno detrás de otro. Con Telegram colgado, cada trabajo que avisa retrasa 10 s a los siguientes. Con plazos de horas no importa.
 
 **Un texto que Telegram rechaza (HTTP 400)** se sustituye en el momento por uno mínimo: las señales 🔴 y 🟢, el nombre solo con letras, números y `. _ -`, y "mira el log".
