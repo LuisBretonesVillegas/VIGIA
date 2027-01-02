@@ -73,6 +73,11 @@ final class MonitorTask extends AlertingTask {
 	}
 
 	@Override
+	Health health() {
+		return Health.of(machine.status());
+	}
+
+	@Override
 	void store(String pendingAlert) {
 		store.save(definition.name(), new SavedState(stableStatus, pendingAlert));
 	}

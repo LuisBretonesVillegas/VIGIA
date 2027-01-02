@@ -1,11 +1,13 @@
 package dev.luisbretones.vigia.api;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.IntSupplier;
@@ -22,8 +24,8 @@ import dev.luisbretones.vigia.job.RunOutcome;
 import dev.luisbretones.vigia.persistence.DatabaseErrors;
 
 /**
- * El contrato de la API. Todas las respuestas van sin cuerpo, y de lo recibido
- * no se escribe nada en el log.
+ * El contrato de la API. Todas las respuestas van sin cuerpo, salvo las
+ * métricas, y de lo recibido no se escribe nada en el log.
  */
 final class CheckinHandler implements HttpHandler {
 
@@ -35,6 +37,9 @@ final class CheckinHandler implements HttpHandler {
 	private static final Duration MAX_AGE = Duration.ofMinutes(15);
 	private static final Duration MAX_AHEAD = Duration.ofMinutes(5);
 	private static final int SAVE_WAIT_SECONDS = 5;
+	private static final String METRICS_PATH = "/metrics";
+	// para handle(): la respuesta ya ha salido
+	private static final int ANSWERED = 0;
 
 	private final JobTokens tokens;
 	private final CheckinReceiver receiver;
@@ -47,8 +52,21 @@ final class CheckinHandler implements HttpHandler {
 	// un guardado a la vez: la API usa una sola conexión con la base
 	private final ReentrantLock saving = new ReentrantLock();
 	private volatile boolean stopping;
+	// null si las métricas están apagadas
+	private final MetricsEndpoint metrics;
+	// aparte de los trabajos: ningún token sirve para las dos cosas
+	private final JobTokens metricsToken;
+	// una lectura a la vez: colgada, ocupa un hilo de la API y no los cuatro
+	private final Semaphore readingMetrics = new Semaphore(1);
 
 	CheckinHandler(Map<String, TokenHash> tokens, CheckinReceiver receiver, Clock clock, LongSupplier nanoTime) {
+		this(tokens, receiver, clock, nanoTime, null);
+	}
+
+	CheckinHandler(Map<String, TokenHash> tokens, CheckinReceiver receiver, Clock clock, LongSupplier nanoTime,
+			MetricsEndpoint metrics) {
+		this.metrics = metrics;
+		this.metricsToken = new JobTokens(metrics == null ? Map.of() : Map.of(METRICS_PATH, metrics.token()));
 		this.tokens = new JobTokens(tokens);
 		this.receiver = receiver;
 		this.clock = clock;
@@ -74,6 +92,9 @@ final class CheckinHandler implements HttpHandler {
 				logSafely(() -> log.error("la API no pudo atender una petición: {}", DatabaseErrors.describe(e)));
 				status = 503;
 			}
+			if (status == ANSWERED) {
+				return;
+			}
 			// cada aviso es una sola petición: así no quedan conexiones abiertas
 			exchange.getResponseHeaders().set("Connection", "close");
 			exchange.sendResponseHeaders(status, -1);
@@ -90,6 +111,9 @@ final class CheckinHandler implements HttpHandler {
 			return tooMany(exchange, wait);
 		}
 		String path = exchange.getRequestURI().getRawPath();
+		if (metrics != null && METRICS_PATH.equals(path) && exchange.getRequestURI().getRawQuery() == null) {
+			return metrics(exchange);
+		}
 		Matcher route = ROUTE.matcher(path == null ? "" : path);
 		if (!route.matches() || exchange.getRequestURI().getRawQuery() != null) {
 			return 404;
@@ -140,6 +164,33 @@ final class CheckinHandler implements HttpHandler {
 					case REPEATED_DIFFERENT -> 409;
 					case SIZE_MISSING -> 422;
 				});
+	}
+
+	private int metrics(HttpExchange exchange) {
+		if (!exchange.getRequestMethod().equals("GET")) {
+			exchange.getResponseHeaders().set("Allow", "GET");
+			return 405;
+		}
+		if (!metricsToken.accepts(METRICS_PATH, exchange.getRequestHeaders().get("Authorization"))) {
+			denied.add();
+			return 401;
+		}
+		if (!readingMetrics.tryAcquire()) {
+			return 503;
+		}
+		try {
+			byte[] text = metrics.text().get().getBytes(StandardCharsets.UTF_8);
+			exchange.getResponseHeaders().set("Content-Type", "text/plain; version=0.0.4");
+			exchange.getResponseHeaders().set("Connection", "close");
+			exchange.sendResponseHeaders(200, text.length);
+			exchange.getResponseBody().write(text);
+			return ANSWERED;
+		} catch (IOException e) {
+			logSafely(() -> log.debug("métricas sin entregar: {}", e.getClass().getSimpleName()));
+			return ANSWERED;
+		} finally {
+			readingMetrics.release();
+		}
 	}
 
 	private static int tooMany(HttpExchange exchange, long seconds) {

@@ -1,5 +1,7 @@
 package dev.luisbretones.vigia.scheduler;
 
+import java.time.Duration;
+import java.util.OptionalLong;
 import java.util.concurrent.Semaphore;
 
 import org.slf4j.Logger;
@@ -41,6 +43,10 @@ abstract class AlertingTask implements Runnable {
 	private volatile long goodPasses;
 	private volatile boolean lastPassGood;
 	private volatile boolean undelivered;
+	private volatile long lastGoodPassAt;
+	// lo que miran las métricas y el espejo, también desde otro hilo
+	private volatile Health lastHealth = Health.UNKNOWN;
+	private volatile long lastHealthAt;
 
 	AlertingTask(String name, AlertNotifier notifier, String pendingAlert) {
 		this(name, notifier, pendingAlert, new Semaphore(1));
@@ -65,6 +71,11 @@ abstract class AlertingTask implements Runnable {
 		return true;
 	}
 
+	/** Cómo está lo vigilado según esta pasada. Solo la llama su hilo. */
+	Health health() {
+		return Health.UNKNOWN;
+	}
+
 	/** La red final: envuelve la pasada entera. */
 	@Override
 	public final void run() {
@@ -73,13 +84,16 @@ abstract class AlertingTask implements Runnable {
 		try {
 			try {
 				runOnce();
+				publishHealth();
 				incidentOpen = false;
 				if (healthy()) {
 					lastPassGood = true;
+					lastGoodPassAt = System.nanoTime();
 					goodPasses = goodPasses + 1;
 				}
 			} catch (Throwable e) {
 				noteIncident(e);
+				lastHealth = Health.UNKNOWN;
 				logSafely(() -> log.error("fallo interno en la pasada de '{}': {}", name, typeOf(e)));
 				// la pasada pudo romperse antes de reintentar una alerta: va primero
 				if (heldRecovery != null || somethingToSend()) {
@@ -116,6 +130,30 @@ abstract class AlertingTask implements Runnable {
 	/** Si al acabar la última pasada quedaba algún aviso sin entregar. */
 	boolean undelivered() {
 		return undelivered;
+	}
+
+	/** Desde la última pasada buena; vacío si no ha habido ninguna. */
+	final OptionalLong secondsSinceGoodPass(long now) {
+		return goodPasses == 0
+				? OptionalLong.empty()
+				: OptionalLong.of(Math.max(0, Duration.ofNanos(now - lastGoodPassAt).toSeconds()));
+	}
+
+	/** Lo último que se supo, o UNKNOWN si es de hace más de maxAge. */
+	final Health lastHealth(long now, Duration maxAge) {
+		// la hora primero: al revés, un estado viejo podría parecer recién visto
+		long at = lastHealthAt;
+		Health latest = lastHealth;
+		return now - at > maxAge.toNanos() ? Health.UNKNOWN : latest;
+	}
+
+	/**
+	 * Una recuperación sin guardar aún no cuenta, y lo visto mientras Vigía se para
+	 * tampoco. No crea ningún objeto, para que no pueda fallar.
+	 */
+	private void publishHealth() {
+		lastHealth = heldRecovery != null || Thread.currentThread().isInterrupted() ? Health.UNKNOWN : health();
+		lastHealthAt = System.nanoTime();
 	}
 
 	private void runOnce() {
@@ -160,6 +198,8 @@ abstract class AlertingTask implements Runnable {
 	 * pierde.
 	 */
 	final void saveAndSend() {
+		// ya, sin esperar a Telegram: una caída no puede seguir pareciendo "bien"
+		publishHealth();
 		// sin nada que hacer no espera turno: un check sano no se frena
 		if (unsaved || somethingToSend()) {
 			inTurn(() -> {

@@ -51,8 +51,19 @@ public final class CheckinServer {
 
 	CheckinServer(ApiSettings settings, Map<String, TokenHash> tokens, CheckinReceiver receiver, Clock clock,
 			LongSupplier nanoTime) {
+		this(settings, tokens, receiver, clock, nanoTime, null);
+	}
+
+	/** Con metrics null, {@code /metrics} no existe. */
+	public CheckinServer(ApiSettings settings, Map<String, TokenHash> tokens, CheckinReceiver receiver, Clock clock,
+			MetricsEndpoint metrics) {
+		this(settings, tokens, receiver, clock, System::nanoTime, metrics);
+	}
+
+	CheckinServer(ApiSettings settings, Map<String, TokenHash> tokens, CheckinReceiver receiver, Clock clock,
+			LongSupplier nanoTime, MetricsEndpoint metrics) {
 		this.settings = settings;
-		this.handler = new CheckinHandler(tokens, receiver, clock, nanoTime);
+		this.handler = new CheckinHandler(tokens, receiver, clock, nanoTime, metrics);
 	}
 
 	/** Si ya está abierta o se ha parado, no hace nada. */

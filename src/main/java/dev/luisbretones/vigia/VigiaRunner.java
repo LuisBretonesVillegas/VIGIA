@@ -25,6 +25,8 @@ import dev.luisbretones.vigia.alert.LogNotifier;
 import dev.luisbretones.vigia.alert.TelegramNotifier;
 import dev.luisbretones.vigia.api.ApiSettings;
 import dev.luisbretones.vigia.api.CheckinServer;
+import dev.luisbretones.vigia.api.MetricsEndpoint;
+import dev.luisbretones.vigia.api.TokenHash;
 import dev.luisbretones.vigia.config.CheckDefinition;
 import dev.luisbretones.vigia.config.ChecksConfigLoader;
 import dev.luisbretones.vigia.config.VigiaConfig;
@@ -45,6 +47,7 @@ import dev.luisbretones.vigia.scheduler.CheckFactory;
 import dev.luisbretones.vigia.scheduler.CheckScheduler;
 import dev.luisbretones.vigia.scheduler.HeartbeatTask;
 import dev.luisbretones.vigia.scheduler.JobScheduler;
+import dev.luisbretones.vigia.scheduler.MetricsText;
 import dev.luisbretones.vigia.startup.DatabaseWaiter;
 import dev.luisbretones.vigia.state.SavedState;
 import dev.luisbretones.vigia.state.StateStore;
@@ -53,6 +56,8 @@ import dev.luisbretones.vigia.state.StateStore;
 class VigiaRunner implements ApplicationRunner, DisposableBean {
 
 	private static final Logger log = LoggerFactory.getLogger(VigiaRunner.class);
+
+	private static final String METRICS_TOKEN = "vigia.metrics.token_sha256";
 
 	private final Environment environment;
 	private final Flyway flyway;
@@ -84,6 +89,7 @@ class VigiaRunner implements ApplicationRunner, DisposableBean {
 			throw new IllegalStateException("la sección 'jobs' necesita la API para que los trabajos puedan avisar:"
 					+ " falta vigia.api.address, vigia.api.cert y vigia.api.key");
 		}
+		TokenHash metricsToken = metricsToken(api, config.tokens());
 		List<CheckDefinition> definitions = config.checks();
 		// lo que esperar a la base no arregla debe fallar antes de esperarla
 		definitions.forEach(CheckFactory::create);
@@ -109,9 +115,33 @@ class VigiaRunner implements ApplicationRunner, DisposableBean {
 			// después de retirar: así no se carga el estado viejo de un retirado
 			savedJobs.putAll(jobStateStore.loadAll());
 		});
-		startScheduler(notifier, store, config, saved, watchStore, jobStateStore, savedJobs, clock, api, beat);
+		startScheduler(notifier, store, config, saved, watchStore, jobStateStore, savedJobs, clock, api, metricsToken,
+				beat);
 		log.info("Vigía en marcha: {} checks y {} trabajos cargados desde {}", definitions.size(), jobIds.size(),
 				configPath);
+	}
+
+	/** Null si las métricas están apagadas. */
+	private TokenHash metricsToken(ApiSettings api, Map<String, TokenHash> jobTokens) {
+		String hash = secretSetting(METRICS_TOKEN);
+		if (hash == null || hash.isBlank()) {
+			return null;
+		}
+		if (api == null) {
+			throw new IllegalStateException(
+					METRICS_TOKEN + " necesita la API: falta vigia.api.address, vigia.api.cert y vigia.api.key");
+		}
+		TokenHash token;
+		try {
+			token = new TokenHash(hash);
+		} catch (IllegalArgumentException e) {
+			throw new IllegalStateException(METRICS_TOKEN + " no es válido. " + e.getMessage());
+		}
+		if (jobTokens.containsValue(token)) {
+			throw new IllegalStateException(
+					METRICS_TOKEN + " es el de un trabajo: las métricas necesitan su propio token");
+		}
+		return token;
 	}
 
 	/** Con un día futuro no se miraría ningún tamaño hasta entonces. */
@@ -153,7 +183,7 @@ class VigiaRunner implements ApplicationRunner, DisposableBean {
 
 	private synchronized void startScheduler(AlertNotifier notifier, StateStore store, VigiaConfig config,
 			Map<String, SavedState> saved, JdbcWatchStore watchStore, JobStateStore jobStateStore,
-			Map<String, JobState> savedJobs, Clock clock, ApiSettings api, Runnable beat) {
+			Map<String, JobState> savedJobs, Clock clock, ApiSettings api, TokenHash metricsToken, Runnable beat) {
 		// destroy() llega desde otro hilo, quizá mientras se esperaba a la base
 		if (stopped) {
 			throw new IllegalStateException("Vigía se ha parado antes de empezar a vigilar");
@@ -170,7 +200,10 @@ class VigiaRunner implements ApplicationRunner, DisposableBean {
 		jobScheduler.watch(config.jobs(), new JobDeadlineCheck(runStore, watchStore, clock), jobStateStore, savedJobs);
 		jobScheduler.report(new JdbcReportStore(dataSource), clock, Executors.newSingleThreadScheduledExecutor());
 		if (api != null) {
-			server = new CheckinServer(api, config.tokens(), jobScheduler.receiver(runStore), clock);
+			MetricsEndpoint metrics = metricsToken == null
+					? null
+					: new MetricsEndpoint(metricsToken, new MetricsText(scheduler, jobScheduler));
+			server = new CheckinServer(api, config.tokens(), jobScheduler.receiver(runStore), clock, metrics);
 			jobScheduler.keepOpen(server::open);
 		}
 		if (beat != null) {

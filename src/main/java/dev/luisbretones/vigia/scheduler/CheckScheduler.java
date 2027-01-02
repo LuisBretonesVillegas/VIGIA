@@ -40,7 +40,8 @@ public final class CheckScheduler {
 	private final ScheduledExecutorService executor;
 	private final Function<CheckDefinition, Check> checkFactory;
 	private ScheduledExecutorService databaseExecutor;
-	private final List<Vital> vitals = new ArrayList<>();
+	private final List<Vital> checks = new ArrayList<>();
+	private Vital database;
 
 	public CheckScheduler(AlertNotifier notifier, StateStore store, ScheduledExecutorService executor) {
 		this(notifier, store, executor, CheckFactory::create);
@@ -72,7 +73,7 @@ public final class CheckScheduler {
 		// el intervalo cuenta desde que acaba cada check: tras un bloqueo largo, los
 		// atrasados no salen de golpe ni toman un parpadeo por una caída
 		tasks.forEach((definition, task) -> {
-			vitals.add(new Vital(task, Duration.ofSeconds(definition.intervalSeconds()).plus(CHECK_MARGIN)));
+			checks.add(new Vital(task, Duration.ofSeconds(definition.intervalSeconds()).plus(CHECK_MARGIN)));
 			executor.scheduleWithFixedDelay(task, 0, definition.intervalSeconds(), TimeUnit.SECONDS);
 		});
 	}
@@ -81,7 +82,7 @@ public final class CheckScheduler {
 	public void watchDatabase(Runnable probe, ScheduledExecutorService databaseExecutor) {
 		this.databaseExecutor = databaseExecutor;
 		DatabaseTask task = new DatabaseTask(probe, notifier);
-		vitals.add(new Vital(task, DATABASE_SILENCE));
+		database = new Vital(task, DATABASE_SILENCE);
 		databaseExecutor.scheduleWithFixedDelay(task, 0, DATABASE_INTERVAL_SECONDS, TimeUnit.SECONDS);
 	}
 
@@ -94,6 +95,20 @@ public final class CheckScheduler {
 
 	/** Lo que tiene que seguir en marcha para que Vigía dé señales de vida. */
 	List<Vital> vitals() {
-		return List.copyOf(vitals);
+		List<Vital> all = new ArrayList<>(checks);
+		if (database != null) {
+			all.add(database);
+		}
+		return all;
+	}
+
+	/** Los checks, en el orden del YAML. */
+	List<Vital> checks() {
+		return List.copyOf(checks);
+	}
+
+	/** Null hasta que se llama a watchDatabase(). */
+	Vital database() {
+		return database;
 	}
 }

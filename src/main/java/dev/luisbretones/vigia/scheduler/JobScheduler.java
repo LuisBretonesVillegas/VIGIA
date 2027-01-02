@@ -4,6 +4,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -103,9 +104,10 @@ public final class JobScheduler {
 	 * API abierta, {@code open} no debe hacer nada.
 	 */
 	public void keepOpen(Runnable open) {
-		ApiTask task = new ApiTask(open, notifier);
+		// apuntada antes de abrir: desde entonces las métricas leen la lista
+		AlertingTask task = vital(new ApiTask(open, notifier));
 		task.run();
-		executor.scheduleWithFixedDelay(vital(task), INTERVAL_SECONDS, INTERVAL_SECONDS, TimeUnit.SECONDS);
+		executor.scheduleWithFixedDelay(task, INTERVAL_SECONDS, INTERVAL_SECONDS, TimeUnit.SECONDS);
 	}
 
 	/**
@@ -130,6 +132,20 @@ public final class JobScheduler {
 	/** Lo que tiene que seguir en marcha para que Vigía dé señales de vida. */
 	List<Vital> vitals() {
 		return List.copyOf(vitals);
+	}
+
+	/** Los trabajos, por orden alfabético. */
+	List<Vital> jobs() {
+		List<Vital> jobs = new ArrayList<>();
+		watched.values().forEach(task -> jobs.add(new Vital(task, MAX_SILENCE)));
+		jobs.sort(Comparator.comparing(job -> job.task().name()));
+		return jobs;
+	}
+
+	/** Los que se leyeron en la última pasada; vacío si no ha habido ninguna. */
+	Map<String, JobSummary> summaries() {
+		Map<String, JobSummary> latest = round == null ? null : round.summaries();
+		return latest == null ? Map.of() : latest;
 	}
 
 	private AlertingTask vital(AlertingTask task) {

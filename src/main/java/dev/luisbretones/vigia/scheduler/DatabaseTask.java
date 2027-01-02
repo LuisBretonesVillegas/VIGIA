@@ -51,6 +51,12 @@ final class DatabaseTask extends AlertingTask {
 		return answers;
 	}
 
+	/** La última respuesta, sin esperar a las tres que hacen falta para avisar. */
+	@Override
+	Health health() {
+		return answers ? Health.GOOD : Health.DOWN;
+	}
+
 	@Override
 	void store(String pendingAlert) {
 		// vacío a propósito: el estado de la base no se puede guardar en la base que

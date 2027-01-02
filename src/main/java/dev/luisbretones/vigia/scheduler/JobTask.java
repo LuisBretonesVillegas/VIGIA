@@ -43,6 +43,7 @@ final class JobTask extends AlertingTask {
 	private final SequencedSet<UUID> reportedRuns = new LinkedHashSet<>();
 	private String contradictions;
 	private boolean lastReadSucceeded;
+	// null si en la última pasada no se pudo leer
 	private JobReading lastReading;
 
 	JobTask(JobDefinition job, JobDeadlineCheck check, JobState saved, AlertNotifier notifier, JobStateStore store) {
@@ -93,6 +94,7 @@ final class JobTask extends AlertingTask {
 	@Override
 	void examine() {
 		lastReadSucceeded = false;
+		lastReading = null;
 		// antes de leer: la lectura puede fallar o Vigía pararse a la mitad. Se guarda
 		// fuera del cerrojo para no frenar a quien recibe
 		if (collectContradictions()) {
@@ -190,6 +192,19 @@ final class JobTask extends AlertingTask {
 	@Override
 	boolean healthy() {
 		return lastReadSucceeded;
+	}
+
+	/**
+	 * Sin lectura no se sabe. Con una lectura a medias, caído sigue siendo caído,
+	 * pero no se puede decir que está bien.
+	 */
+	@Override
+	Health health() {
+		if (lastReading == null) {
+			return Health.UNKNOWN;
+		}
+		Health known = Health.of(machine.status());
+		return known == Health.GOOD && !lastReadSucceeded ? Health.UNKNOWN : known;
 	}
 
 	@Override
