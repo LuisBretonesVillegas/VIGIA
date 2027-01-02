@@ -652,6 +652,157 @@ Si la clave se hubiera filtrado, no dejar los dos: sustituir el certificado en t
 **Quitar un trabajo:** primero su cron, después su entrada del YAML, y reiniciar. Sale un ⚠️ que lo nombra. Por último, borrar su
 `.header` y su `.pg` o `.cnf`.
 
+## Copias de Proxmox y rsync (entrega 2.2)
+
+Plan aprobado el 2027-01-02 por el Claude de Windows con permiso de Luis. Todas las decisiones de esta sección son **por Claude con
+permiso de Luis, pendientes de que lo revise**. Esta sección basta para seguir sin haber visto la conversación en que se decidió.
+
+### Pasos de la 2.2
+
+No se divide más. Cada commit lleva los tests primero, la suite completa y `seguridad` APTO.
+
+| Paso | Commits | Estado |
+|---|---|---|
+| Ejecución atascada | 1. V9, `max_runtime` y motor. 2. Ruta `/start` | Pendiente |
+| Parte común | 3. Separar `vigia-job.sh` sin cambiar los volcados | Pendiente |
+| vzdump | 4. Hook y emisor | Pendiente |
+| rsync y cierre | 5. Script de rsync. 6. Guía y cierre | Pendiente |
+
+`rompedor` da **una sola vuelta en toda la entrega, al final del commit 5**, centrada en el hook, el emisor y rsync con borrado. Da otra solo
+si encuentra algo grave. Al segundo fallo grave en el mismo sitio, se simplifica.
+
+### Fuentes
+
+Leídas el 2027-01-02. Los números de línea son de `master` ese día. No se sabe qué versión de Proxmox tiene Luis.
+
+- [`PVE/VZDump.pm`](https://github.com/proxmox/pve-manager/blob/master/PVE/VZDump.pm) y
+  [`PVE/API2/VZDump.pm`](https://github.com/proxmox/pve-manager/blob/master/PVE/API2/VZDump.pm) (pve-manager, `d16ed476`). En la rama
+  `stable-8`, `run_hook_script` es idéntica, y las fases y el orden del cerrojo son los mismos.
+- [`PVE/Cmd.pm`](https://github.com/proxmox/pve-common/blob/master/src/PVE/Cmd.pm) (pve-common, `a1c4b90a`): cómo se ejecuta el hook.
+- [`vzdump.adoc`](https://github.com/proxmox/pve-docs/blob/master/vzdump.adoc): la documentación solo dice que el hook existe.
+- rsync: [manual](https://github.com/RsyncProject/rsync/blob/master/rsync.1.md),
+  [`generator.c`](https://github.com/RsyncProject/rsync/blob/master/generator.c) y
+  [`cleanup.c`](https://github.com/RsyncProject/rsync/blob/master/cleanup.c) (`0fd40bae`).
+
+### `start` y `max_runtime`
+
+- **Tabla** `job_start (job_id, run_id, received_at)`, V9, con clave `(job_id, run_id)` y solo SELECT e INSERT. No cabe en `job_run`: su clave es
+  la misma y chocaría con el final.
+- **Llamada:** `POST /api/v1/checkins/{id}/start`, con el mismo token. El cuerpo es solo `run_id=<uuid>`: manda el reloj de Vigía. Da 204
+  también si se repite. Su límite de 10 por minuto es propio, para que los `start` no gasten el de los finales.
+- **Regla única:** cuenta el último `start` posterior al inicio de vigilancia. Está abierto si su `run_id` no tiene final y no ha llegado
+  después ningún éxito que cuente. Abierto durante `max_runtime` o más, es un atasco.
+
+| Caso | Resultado |
+|---|---|
+| Final sin `start` | Vale igual. El `start` nunca es obligatorio |
+| `start` repetido | 204, y conserva la primera hora |
+| Dos `start` seguidos | Manda el último. El plazo sigue contando |
+| `start` después de su final | 204 y sin efecto: ese `run_id` ya tiene final |
+| Reinicio de Vigía a mitad | Se recalcula desde la hora guardada. Si venció con Vigía caída, un solo 🔴 |
+| Atasco, y después plazo vencido o `fail` | Un solo 🔴: es el mismo estado DOWN |
+| Atasco que acaba bien, tarde | 🟢. Otro `start` sin éxito no recupera |
+| `start` con fecha futura (más de 5 minutos) | No cuenta |
+
+- **Un `start` no puede ocultar ninguna alerta de las que ya había.** No entra en el cálculo del plazo ni en el de los fallos, y la tabla
+  solo se lee si no hay ni fallo ni plazo vencido. Si esa lectura falla, el trabajo queda como no comprobado: nada cambia, y a los 15 minutos
+  sale el aviso que ya existía. El fallo y el plazo siguen avisando aunque `job_start` no se pueda leer.
+- **`max_runtime`** es opcional, mayor que 0 y de 7 días como mucho. Sin él, los `start` se guardan y no alertan. Tiene que ser lo que tarda la
+  copia más larga más 15 minutos (un final puede reintentarse 10), y menos que el intervalo entre copias.
+- **¿Hacía falta?** Casi no: el plazo ya detecta cualquier atasco, pero más tarde. Cierra un hueco: una copia atascada que acaba después de la
+  hora siguiente cuenta como la siguiente. Por eso va en su forma mínima, sin hora del cliente y sin tocar el cálculo del plazo.
+
+Límite conocido: un éxito viejo que se reintenta justo después de un `start` nuevo lo cierra. Queda el plazo.
+
+### Parte común de los scripts
+
+`vigia-job.sh` separa lo general (identificador, cerrojo, señales, ejecución y aviso) de lo propio del volcado. `vigia_job` conserva argumentos,
+códigos y mensajes: `DumpScriptsTest` y `DumpScriptsAlertTest` pasan sin tocarlos. Los volcados no envían `start`.
+
+El `start` de rsync sale en segundo plano y sin heredar el cerrojo, para no retrasar la copia ni bloquear la siguiente.
+
+### vzdump: qué hace Proxmox
+
+- **Fases del trabajo:** `job-init`, `job-start`, `job-end` y `job-abort`. **De cada máquina:** `backup-start`, `pre-stop`, `pre-restart`,
+  `post-restart`, `backup-end`, `backup-abort` y `log-end`. Las del trabajo reciben solo la fase; las otras, además, el modo y el VMID.
+- **Si el hook termina distinto de 0:** en `job-init` o `job-start` no se copia nada. En las fases de una máquina falla esa máquina, incluso en
+  `backup-end`, con el archivo ya hecho. En `job-end` falla el trabajo. Solo `backup-abort` y `log-end` se quedan en aviso (1343 y 1382).
+- **Si el hook falta o no es ejecutable,** es el mismo error (805 y 806): borrarlo sin quitarlo del trabajo para todas las copias.
+- **Si el hook se cuelga,** vzdump espera sin límite: llama a `run_command` sin `timeout` (97) y lee hasta que se cierra la salida. Un proceso de
+  fondo que herede esa salida lo bloquea igual, aunque el hook ya haya terminado.
+- **`job-end` llega aunque falle una máquina** (1439 a 1445) y no dice que ha fallado. Cada máquina que falla pasa por `backup-abort`, y todas
+  por `log-end`. Una interrupción acaba en `job-abort`.
+- **El entorno llega vacío** (`local %ENV`, en `run_hook_script`): ni `PATH`. El hook no recibe el nombre del trabajo.
+- **El cerrojo** (`/var/run/vzdump.lock`) es único para todo el nodo, y `job-init` se ejecuta **antes** de cogerlo: está en `new()`, y
+  `API2/VZDump.pm` llama a `new()` (137), a `getlock` (140) y a `exec_backup` (154), por ese orden. Por tanto:
+  - El `job-init` de una copia que espera puede llegar en mitad de otra. **No se usa.**
+  - De `job-start` a `job-end` o `job-abort` nunca se mezclan dos copias del mismo nodo.
+  - Un almacenamiento que no se activa, o un cerrojo que no llega, falla sin `job-start` ni `job-abort`. Avisa el plazo.
+
+### vzdump: diseño
+
+- **Dos archivos.** `vigia-vzdump-hook.example` es la plantilla de lo que llama vzdump: uno por trabajo, con su `id` y su mínimo de máquinas.
+  Ejecuta `vigia-vzdump.sh` con la salida cerrada y un tope de 5 segundos, y **termina siempre con 0**, aunque `vigia-vzdump.sh` falte, esté roto
+  o se cuelgue. El plan decía un enlace con el `id` en su nombre: así un error de nuestro código no llega a vzdump.
+- **El hook no usa la red.** Apunta la fase en `/run/vigia` y lanza el emisor con `setsid`, fuera de vzdump. El emisor reintenta unos 10 minutos.
+- **Solo se atienden** `job-start`, `backup-end`, `backup-abort`, `log-end`, `job-end` y `job-abort`. Las demás salen al momento.
+- **Los apuntes son de un proceso, no de un trabajo.** El archivo lleva el PID de vzdump y su hora de arranque, que no se repiten juntos. Una fase
+  solo escribe en los de su propio vzdump, y `job-start` borra los de ese trabajo que dejó otro: con el cerrojo cogido, ya están muertos. Así
+  ni una copia que espera, ni una manual, ni una cortada con `kill -9` cuentan en otra.
+- **La copia es buena solo si** llega `job-end`, no hay ningún `backup-abort`, hay tantos `backup-end` como `log-end` y se alcanza el mínimo de
+  máquinas. Ese mínimo detecta que alguien las quitó del trabajo. Si faltan los apuntes o no se pudo escribir uno, `/fail`.
+- El `start` sale en `job-start`, no en `job-init`: el tiempo de espera del cerrojo no cuenta como copia.
+- El hook se pone **en el trabajo, nunca en `/etc/vzdump.conf`**: ahí, una copia manual de una sola máquina lo usaría también.
+- En un clúster, cada nodo necesita su propio `id`.
+
+Límites conocidos: si se corta la luz o se mata vzdump con `kill -9`, avisan `max_runtime` o el plazo. Que vzdump diga que acabó bien no
+demuestra que la copia se restaure. Un emisor cortado al apagar el equipo pierde el aviso, y sale 🔴 por el plazo.
+
+### rsync: diseño (commit 5)
+
+- **Códigos:** solo 0 es bueno. 23 es siempre un fallo. Con 24 (archivos que desaparecen) repite una vez, y otro 24 es un fallo. Si hay también un
+  error real, rsync da 23 (`cleanup.c`, 236). 25 (límite de borrados), 30 y el resto son fallos.
+- **Un 24 no frena `--delete`:** rsync solo deja de borrar ante errores generales (`generator.c`, 365). Un origen que se desmonta a mitad
+  podría borrar el destino.
+- **Sin montar:** Luis crea una marca con el `id` del trabajo en el origen y otra en el destino. Si falta una o no coincide, no copia y avisa. Se
+  miran antes y después de copiar, y no se copian ni se borran.
+- **Origen vacío**, sin contar la marca: no copia y avisa.
+- **Sin `--delete` por defecto.** Para borrar hay que dar un máximo. Primero va un ensayo con `-n`: si lo supera, no copia nada. La copia real
+  lleva además `--max-delete` y `--delete-delay`, y nunca `--ignore-errors`.
+- Rechaza rutas relativas, iguales o una dentro de otra, y no admite opciones libres de rsync. Envía `start`.
+- **Solo rutas locales o montadas.**
+- **Tests:** códigos 0, 23, 24 dos veces, 24 y luego 0, 25 y 30; cada marca ausente o cambiada; desmontaje a mitad; origen vacío; borrados en el
+  máximo y uno más; rutas con espacios; señal y dos a la vez. En cada rechazo, el destino queda idéntico.
+
+Límite conocido: es un espejo, no un histórico. Un archivo dañado en el origen sustituye al bueno del destino.
+
+> **Pregunta para Luis:** ¿alguna copia usa rsync por SSH? Si es así, hay que ampliar el diseño: hoy no se admite.
+
+### Descartado
+
+- Avisar por la red dentro del hook: una Vigía lenta alargaría la copia.
+- Lanzar vzdump desde un script propio: es más simple, pero saca el horario de Proxmox y pone nuestro código al mando de la copia.
+- `mountpoint` en vez de marcas: no sirve con subcarpetas ni detecta el disco equivocado.
+- Solo `--max-delete`: cuando frena, ya ha borrado hasta el máximo.
+
+### Lo que no se puede probar aquí
+
+No hay Proxmox ni rsync en el equipo de desarrollo: los tests usan dobles. Orden para Luis, con la 2.1 instalada y sus pasos G a I hechos:
+
+1. Migrar a V9 e instalar el jar **antes** que los scripts.
+2. `pveversion`, y comparar `run_hook_script`, las fases y el orden de `new()` y `getlock` de su Proxmox con lo de arriba.
+3. Hook en un trabajo de prueba con una máquina pequeña: silencio, o 🟢 si estaba caído.
+4. Lo mismo con Vigía parada: la copia termina bien y tarda lo mismo.
+5. Dos máquinas, una que falle: un 🔴. Después, parar la tarea a mitad: otro fallo.
+6. Lanzar una copia manual mientras corre la de prueba: cada una cuenta lo suyo.
+7. Ponerlo en el trabajo real y mirar la noche siguiente.
+8. rsync con carpetas de prueba: copia, marca ausente, origen vacío y exceso de borrados. Luego los datos reales, primero sin borrar.
+9. **Plazo vencido real:** saltarse una ejecución y ver un solo 🔴. Hasta entonces, la 2.2 queda cerrada solo en el código.
+
+### Cambio propuesto en `CLAUDE.md`, para que lo haga Luis
+
+En "Pasa a DOWN si", cambiar "un `start` supera `max_runtime`" por "un `start` supera `max_runtime` (opcional)". Nada más.
+
 ## Alertas
 
 Hasta la 2.5, por Telegram como en la v1. En la 2.5, la alerta se guarda en la misma transacción
