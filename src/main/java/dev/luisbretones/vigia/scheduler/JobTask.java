@@ -43,6 +43,7 @@ final class JobTask extends AlertingTask {
 	private final SequencedSet<UUID> reportedRuns = new LinkedHashSet<>();
 	private String contradictions;
 	private boolean lastReadSucceeded;
+	private JobReading lastReading;
 
 	JobTask(JobDefinition job, JobDeadlineCheck check, JobState saved, AlertNotifier notifier, JobStateStore store) {
 		super(job.id(), notifier, saved.pendingAlert());
@@ -83,6 +84,12 @@ final class JobTask extends AlertingTask {
 		return lastReadSucceeded;
 	}
 
+	/** Solo vale si lastReadSucceeded(). */
+	JobSummary summary() {
+		return new JobSummary(machine.status(), lastReading.lastSuccess().orElse(null), job.size() != null,
+				lastReading.size());
+	}
+
 	@Override
 	void examine() {
 		lastReadSucceeded = false;
@@ -94,6 +101,7 @@ final class JobTask extends AlertingTask {
 		JobReading reading;
 		try {
 			reading = check.read(job);
+			lastReading = reading;
 			lastReadSucceeded = reading.startsError() == null && reading.sizesError() == null;
 		} catch (DataAccessException e) {
 			// sin respuesta de la base no hay veredicto: nada cambia

@@ -52,7 +52,7 @@ class DatabasePoolSizeTest {
 						.as("conexiones para %d hilos", threads).isGreaterThanOrEqualTo(threads));
 	}
 
-	/** Arranca como en producción y cuenta los hilos de los tres executors. */
+	/** Arranca como en producción y cuenta los hilos de los cuatro executors. */
 	private int threadsUsingTheDatabase() throws IOException {
 		Path config = Files.writeString(tempDir.resolve("checks.yml"), """
 				checks:
@@ -65,7 +65,7 @@ class DatabasePoolSizeTest {
 		TestPostgres database = TestPostgres.migratedDatabase();
 		VigiaRunner runner = new VigiaRunner(new MockEnvironment().withProperty("vigia.config", config.toString()),
 				Flyway.configure().dataSource(database.app()).load(), database.app());
-		ScheduledExecutorService[] executors = new ScheduledExecutorService[3];
+		ScheduledExecutorService[] executors = new ScheduledExecutorService[4];
 
 		try (MockedConstruction<CheckScheduler> schedulers = mockConstruction(CheckScheduler.class,
 				(mock, context) -> executors[0] = (ScheduledExecutorService) context.arguments().get(2));
@@ -78,7 +78,9 @@ class DatabasePoolSizeTest {
 				verify(schedulers.constructed().getFirst()).watchDatabase(any(), captor.capture());
 				executors[1] = captor.getValue();
 				assertThat(jobs.constructed()).as("vigilante de trabajos").hasSize(1);
-				return threads(executors[0]) + threads(executors[1]) + threads(executors[2]);
+				verify(jobs.constructed().getFirst()).report(any(), any(), captor.capture());
+				executors[3] = captor.getValue();
+				return threads(executors[0]) + threads(executors[1]) + threads(executors[2]) + threads(executors[3]);
 			} finally {
 				runner.destroy();
 				for (ScheduledExecutorService executor : executors) {

@@ -74,7 +74,7 @@ class DatabaseMigrationTest {
 		Result result = migrar(entorno(database.url()));
 
 		assertThat(result.code()).isZero();
-		assertThat(result.out().lines()).containsExactly("Base migrada: 10 migraciones aplicadas");
+		assertThat(result.out().lines()).containsExactly("Base migrada: 11 migraciones aplicadas");
 		assertThat(result.err()).isEmpty();
 		assertThat(new JdbcTemplate(database.owner())
 				.queryForList("SELECT DISTINCT tableowner FROM pg_tables WHERE schemaname = 'public'", String.class))

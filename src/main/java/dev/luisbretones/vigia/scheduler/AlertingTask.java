@@ -159,7 +159,7 @@ abstract class AlertingTask implements Runnable {
 	}
 
 	/** Devuelve true solo si la alerta se entregó. */
-	private boolean send(String text) {
+	final boolean send(String text) {
 		// con el hilo interrumpido Vigía se está parando: lo pendiente se conserva
 		if (sendFailed || Thread.currentThread().isInterrupted()) {
 			return false;

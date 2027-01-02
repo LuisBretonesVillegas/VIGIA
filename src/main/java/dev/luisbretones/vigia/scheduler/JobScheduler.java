@@ -1,5 +1,6 @@
 package dev.luisbretones.vigia.scheduler;
 
+import java.time.Clock;
 import java.time.Instant;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -9,6 +10,7 @@ import java.util.UUID;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.function.LongSupplier;
+import java.util.function.Supplier;
 
 import dev.luisbretones.vigia.alert.AlertNotifier;
 import dev.luisbretones.vigia.api.CheckinReceiver;
@@ -20,6 +22,7 @@ import dev.luisbretones.vigia.job.RetirementStore;
 import dev.luisbretones.vigia.job.RunOutcome;
 import dev.luisbretones.vigia.job.RunStore;
 import dev.luisbretones.vigia.job.SaveResult;
+import dev.luisbretones.vigia.report.ReportStore;
 import dev.luisbretones.vigia.state.ServiceStatus;
 
 /** Programa lo que vigila a los trabajos. */
@@ -31,6 +34,8 @@ public final class JobScheduler {
 	private final ScheduledExecutorService executor;
 	private final LongSupplier nanoTime;
 	private final Map<JobDefinition, JobTask> watched = new HashMap<>();
+	private JobRound round;
+	private ScheduledExecutorService reports;
 
 	public JobScheduler(AlertNotifier notifier, ScheduledExecutorService executor) {
 		this(notifier, executor, System::nanoTime);
@@ -61,7 +66,8 @@ public final class JobScheduler {
 		}
 		// una sola pasada para todos: así una base caída da un aviso y no uno por
 		// trabajo
-		executor.scheduleWithFixedDelay(new JobRound(tasks, notifier, nanoTime), 0, INTERVAL_SECONDS, TimeUnit.SECONDS);
+		round = new JobRound(tasks, notifier, nanoTime);
+		executor.scheduleWithFixedDelay(round, 0, INTERVAL_SECONDS, TimeUnit.SECONDS);
 	}
 
 	/** Quien guarda los avisos de los trabajos. Se llama después de watch(). */
@@ -96,7 +102,22 @@ public final class JobScheduler {
 		executor.scheduleWithFixedDelay(task, INTERVAL_SECONDS, INTERVAL_SECONDS, TimeUnit.SECONDS);
 	}
 
+	/**
+	 * El informe semanal, en su propio hilo: si se cuelga, no frena ninguna alerta.
+	 * Se llama después de watch().
+	 */
+	public void report(ReportStore store, Clock clock, ScheduledExecutorService own) {
+		reports = own;
+		List<String> ids = watched.keySet().stream().map(JobDefinition::id).sorted().toList();
+		Supplier<Map<String, JobSummary>> summaries = round == null ? Map::of : round::summaries;
+		own.scheduleWithFixedDelay(new ReportTask(ids, summaries, store, clock, notifier), 0, INTERVAL_SECONDS,
+				TimeUnit.SECONDS);
+	}
+
 	public void stop() {
 		executor.shutdownNow();
+		if (reports != null) {
+			reports.shutdownNow();
+		}
 	}
 }

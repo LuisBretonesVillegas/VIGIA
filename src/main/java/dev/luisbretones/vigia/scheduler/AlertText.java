@@ -94,7 +94,7 @@ final class AlertText {
 		return first + "\n" + marker + String.join("\n", recent);
 	}
 
-	private static String cut(String text, int max) {
+	static String cut(String text, int max) {
 		if (text.length() <= max) {
 			return text;
 		}

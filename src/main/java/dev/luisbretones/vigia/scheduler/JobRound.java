@@ -29,6 +29,11 @@ final class JobRound extends AlertingTask {
 	private final LongSupplier nanoTime;
 	private final Map<String, Long> lastRead = new HashMap<>();
 	private Set<String> late = Set.of();
+	// lo lee el hilo del informe
+	private volatile Summaries summaries;
+
+	private record Summaries(Map<String, JobSummary> jobs, long at) {
+	}
 
 	JobRound(Map<String, JobTask> tasks, AlertNotifier notifier, LongSupplier nanoTime) {
 		super("trabajos sin comprobar", notifier, null);
@@ -50,9 +55,11 @@ final class JobRound extends AlertingTask {
 		long now = nanoTime.getAsLong();
 		Set<String> lateNow = new HashSet<>();
 		List<String> newlyLate = new ArrayList<>();
+		Map<String, JobSummary> read = new HashMap<>();
 		tasks.forEach((id, task) -> {
 			if (task.lastReadSucceeded()) {
 				lastRead.put(id, now);
+				read.put(id, task.summary());
 			}
 			// con resta: nanoTime puede dar la vuelta
 			if (now - lastRead.get(id) > LIMIT_NANOS) {
@@ -62,6 +69,7 @@ final class JobRound extends AlertingTask {
 				}
 			}
 		});
+		summaries = new Summaries(Map.copyOf(read), now);
 
 		// el texto se prepara antes de cambiar nada, como en MonitorTask
 		String alerts = null;
@@ -77,6 +85,18 @@ final class JobRound extends AlertingTask {
 			changePending(alerts);
 		}
 		saveAndSend();
+	}
+
+	/**
+	 * Los trabajos que se pudieron leer en la última pasada, o null si aún no ha
+	 * habido ninguna. Con las pasadas paradas, ninguno cuenta como leído.
+	 */
+	Map<String, JobSummary> summaries() {
+		Summaries latest = summaries;
+		if (latest == null) {
+			return null;
+		}
+		return nanoTime.getAsLong() - latest.at() > LIMIT_NANOS ? Map.of() : latest.jobs();
 	}
 
 	@Override

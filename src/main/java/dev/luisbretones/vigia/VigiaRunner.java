@@ -34,6 +34,7 @@ import dev.luisbretones.vigia.job.RunStore;
 import dev.luisbretones.vigia.persistence.DatabaseVersion;
 import dev.luisbretones.vigia.persistence.JdbcDatabaseProbe;
 import dev.luisbretones.vigia.persistence.JdbcJobStateStore;
+import dev.luisbretones.vigia.persistence.JdbcReportStore;
 import dev.luisbretones.vigia.persistence.JdbcRunStore;
 import dev.luisbretones.vigia.persistence.JdbcStateStore;
 import dev.luisbretones.vigia.persistence.JdbcWatchStore;
@@ -159,6 +160,7 @@ class VigiaRunner implements ApplicationRunner, DisposableBean {
 		jobScheduler.start(watchStore);
 		RunStore runStore = new JdbcRunStore(dataSource, clock);
 		jobScheduler.watch(config.jobs(), new JobDeadlineCheck(runStore, watchStore, clock), jobStateStore, savedJobs);
+		jobScheduler.report(new JdbcReportStore(dataSource), clock, Executors.newSingleThreadScheduledExecutor());
 		if (api != null) {
 			server = new CheckinServer(api, config.tokens(), jobScheduler.receiver(runStore), clock);
 			jobScheduler.keepOpen(server::open);

@@ -69,7 +69,7 @@ class JobRunMigrationTest {
 		execute(old.app(), "INSERT INTO check_state (check_name, status, pending_alert, updated_at)"
 				+ " VALUES ('web', 'DOWN', 'aviso', now())");
 
-		assertThat(old.migrate()).isEqualTo(9);
+		assertThat(old.migrate()).isEqualTo(10);
 
 		assertThat(old.hasTable("job_run")).isTrue();
 		assertThat(old.row("web")).isEqualTo(new SavedState(ServiceStatus.DOWN, "aviso"));

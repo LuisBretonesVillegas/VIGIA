@@ -176,7 +176,7 @@ class DatabaseStatementTimeoutTest {
 
 			released.get(10, TimeUnit.SECONDS);
 			assertThat(code).as(err.toString(StandardCharsets.UTF_8)).isZero();
-			assertThat(out.toString(StandardCharsets.UTF_8)).contains("4 migraciones aplicadas");
+			assertThat(out.toString(StandardCharsets.UTF_8)).contains("5 migraciones aplicadas");
 		}
 	}
 }

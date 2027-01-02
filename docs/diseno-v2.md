@@ -474,7 +474,7 @@ texto "ya se vigila otra vez".
 ### Trabajos conectados y trabajos que no se pueden comprobar
 
 Todos los trabajos comparten un hilo, distinto del de los checks y del de la sonda. Cada minuto, una pasada los comprueba
-de uno en uno. El pool tiene cinco conexiones: una por cada hilo que usa la base y otra para la API, que guarda de uno en uno.
+de uno en uno. El pool tiene seis conexiones: una por cada hilo que usa la base y otra para la API, que guarda de uno en uno.
 
 Si un trabajo pasa **más de 15 minutos** sin una lectura buena, sale un ⚠️, aunque la sonda de la base vaya bien.
 
@@ -984,7 +984,7 @@ No se divide más. Cada commit lleva los tests primero, la suite completa y `seg
 |---|---|---|
 | El tamaño llega | 1. V10 (`job_run.bytes`) y API. 2. Los volcados lo envían | Hecho |
 | Tamaño anómalo | 3. `anomaly` y `size_since` en el YAML, cálculo y 🔴 | Hecho |
-| Informe semanal | 4. V11 (`weekly_report`), texto y envío | Pendiente |
+| Informe semanal | 4. V11 (`weekly_report`), texto y envío | Hecho |
 | Guía y cierre | 5. Solo documentación | Pendiente |
 
 `rompedor` da **una sola vuelta, al final del commit 4**. Da otra solo si encuentra algo grave. Al segundo fallo grave en el mismo sitio,
@@ -1046,8 +1046,13 @@ Límites conocidos:
 - **Sin base no hay informe.** Espera, y del problema avisa el 🔴 de la base. Nunca sale un "todo bien" sin haberla leído.
 - **No frena ni tapa alertas:** mensaje, hilo y conexión propios. El pool pasa de 5 a 6.
 - Cada informe dice cuándo será el siguiente.
+- **Habla de avisos, no de copias buenas:** una copia demasiado pequeña también llegó como un éxito, y llamarla buena contradiría su 🔴.
 
-Límite conocido: que falte el informe lo tiene que notar Luis. El aviso automático es el heartbeat de la 2.5.
+Límites conocidos:
+
+- Que falte el informe lo tiene que notar Luis. El aviso automático es el heartbeat de la 2.5.
+- Los checks caídos son los últimos guardados. Si Vigía vuelve un lunes, el informe puede salir antes de comprobarlos: su 🔴 llega después.
+- Si la pasada de los trabajos se atasca, su última lectura vale hasta 15 minutos. Después, todos salen como "no se ha podido leer".
 
 ### Purga: aplazada
 
