@@ -103,6 +103,14 @@ class ReportTaskTest extends JobTaskFixture {
 		return notifier.delivered.stream().filter(text -> text.startsWith("📋")).toList();
 	}
 
+	private void runUntilItStopsWaiting(ReportTask task) {
+		for (int minute = 0; minute < 15; minute++) {
+			task.run();
+			assertThat(reports()).as("minuto %d", minute).isEmpty();
+		}
+		task.run();
+	}
+
 	private String onlyReport() {
 		assertThat(reports()).hasSize(1);
 		return reports().getFirst();
@@ -229,6 +237,64 @@ class ReportTaskTest extends JobTaskFixture {
 		assertThat(reports()).hasSize(1);
 	}
 
+	// 10 minutos adelantado: el informe del lunes salió a las 08:50 de verdad
+	@Test
+	void corregirUnRelojAlgoAdelantadoNoRepiteElInforme() {
+		go(LUNES);
+		reporting().run();
+		go(LUNES.minus(Duration.ofMinutes(10)));
+		ReportTask task = reporting();
+		task.run();
+		go(LUNES);
+		task.run();
+		assertThat(reports()).hasSize(1);
+
+		go(LUNES.plus(Duration.ofDays(7)));
+		task.run();
+		assertThat(reports()).as("el siguiente sí").hasSize(2);
+	}
+
+	@Test
+	void unRelojAdelantadoTresSemanasTampocoApagaLosInformes() {
+		handled(LUNES.plus(Duration.ofDays(14)));
+		ReportTask task = reporting();
+		task.run();
+		go(LUNES);
+		task.run();
+
+		assertThat(reports()).hasSize(1);
+	}
+
+	@Test
+	void laEsperaPorUnTrabajoNoLeidoVuelveAEmpezarCadaSemana() {
+		go(LUNES);
+		ReportTask task = new ReportTask(List.of(ID), Map::of, store(), clock, notifier);
+		runUntilItStopsWaiting(task);
+		assertThat(reports()).hasSize(1);
+		notifier.delivered.clear();
+
+		go(LUNES.plus(Duration.ofDays(7)));
+		runUntilItStopsWaiting(task);
+		assertThat(reports()).hasSize(1);
+	}
+
+	// la base acaba de volver: la pasada siguiente los leerá
+	@Test
+	void siUnTrabajoNoSePudoLeerEsperaALaPasadaSiguiente() {
+		watchStore().watchedSince(ID, VISTO);
+		success(ID, "2027-06-14T02:10:00+02:00", null);
+		go(LUNES);
+		reporting(DUMP);
+		Map<String, JobSummary> unread = new LinkedHashMap<>();
+		ReportTask task = new ReportTask(List.of(ID), () -> unread, store(), clock, notifier);
+		task.run();
+		assertThat(reports()).isEmpty();
+
+		unread.putAll(round.summaries());
+		task.run();
+		assertThat(onlyReport()).contains("Trabajos bien: 1 de 1");
+	}
+
 	// --- qué dice ---
 
 	@Test
@@ -257,7 +323,7 @@ class ReportTaskTest extends JobTaskFixture {
 	}
 
 	@Test
-	void unTrabajoCaidoNoEstaBienYDiceSuUltimaCopia() {
+	void unTrabajoCaidoNoEstaBienYDiceSuUltimoAviso() {
 		watchStore().watchedSince(ID, VISTO);
 		watchStore().watchedSince(FOTOS.id(), VISTO);
 		success(ID, "2027-06-14T02:10:00+02:00", null);
@@ -347,7 +413,7 @@ class ReportTaskTest extends JobTaskFixture {
 		success(ID, "2027-06-14T02:10:00+02:00", null);
 		go(LUNES);
 		ReportTask task = new ReportTask(List.of(ID), Map::of, store(), clock, notifier);
-		task.run();
+		runUntilItStopsWaiting(task);
 
 		assertThat(onlyReport()).contains("Trabajos bien: 0 de 1").contains(ID + " (no se ha podido leer)");
 	}
@@ -359,9 +425,23 @@ class ReportTaskTest extends JobTaskFixture {
 		go(LUNES);
 		ReportTask task = reporting(DUMP);
 		nanos.addAndGet(Duration.ofMinutes(16).toNanos());
-		task.run();
+		runUntilItStopsWaiting(task);
 
 		assertThat(onlyReport()).contains("Trabajos bien: 0 de 1").contains("no se ha podido leer");
+	}
+
+	// el equipo estuvo suspendido y la pasada aún no ha vuelto a mirar
+	@Test
+	void unTrabajoConElPlazoYaVencidoNoEstaBienAunqueNadieLoHayaVisto() {
+		watchStore().watchedSince(ID, VISTO);
+		success(ID, "2027-06-14T02:10:00+02:00", null);
+		go(at("2027-06-14T02:11:00+02:00"));
+		ReportTask task = reporting(DUMP);
+		go(at("2027-06-15T04:00:00+02:00"));
+		task.run();
+
+		assertThat(onlyReport()).contains("Trabajos bien: 0 de 1")
+				.contains(ID + " (plazo vencido, último aviso de éxito 14/06/2027)");
 	}
 
 	@Test

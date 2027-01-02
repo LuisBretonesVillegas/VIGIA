@@ -96,6 +96,16 @@ class DumpScriptsSizeTest {
 		assertThat(received).containsExactly("FAIL null");
 	}
 
+	// ya medido: con bytes, el fallo recibiría un 400 y no llegaría
+	@Test
+	void siFallaElNombreDefinitivoElFalloLlegaSinTamano() throws IOException {
+		host.failingMove();
+
+		assertThat(host.dump("postgres", ID).exit()).isEqualTo(1);
+
+		assertThat(received).containsExactly("FAIL null");
+	}
+
 	// rsync y vzdump avisan con la misma parte común y no dan ningún valor a bytes
 	@Test
 	void laParteComunNoHeredaUnTamanoDelEntorno() throws IOException, InterruptedException {

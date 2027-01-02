@@ -58,9 +58,11 @@ public final class JobDeadlineCheck {
 		boolean sound = !overdue && failure.isEmpty();
 		SizeReading size = null;
 		DataAccessException sizesError = null;
-		if (job.size() != null && sound && lastSuccess.isPresent()) {
+		// un trabajo repuesto empieza de cero: ni se juzga ni se compara lo de antes
+		if (job.size() != null && sound && lastSuccess.filter(last -> last.isAfter(since)).isPresent()) {
+			Instant from = job.size().from().isAfter(since) ? job.size().from() : since;
 			try {
-				size = SizeReading.of(runs.sizes(job.id(), job.size().from(), lastSuccess.get()), job.size());
+				size = SizeReading.of(runs.sizes(job.id(), from, lastSuccess.get()), job.size());
 			} catch (DataAccessException e) {
 				// no puede frenar los demás avisos
 				sizesError = e;

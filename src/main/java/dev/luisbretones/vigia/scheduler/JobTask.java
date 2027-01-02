@@ -86,8 +86,8 @@ final class JobTask extends AlertingTask {
 
 	/** Solo vale si lastReadSucceeded(). */
 	JobSummary summary() {
-		return new JobSummary(machine.status(), lastReading.lastSuccess().orElse(null), job.size() != null,
-				lastReading.size());
+		return new JobSummary(machine.status(), lastReading.verdict().deadline(),
+				lastReading.lastSuccess().orElse(null), job.size() != null, lastReading.size());
 	}
 
 	@Override

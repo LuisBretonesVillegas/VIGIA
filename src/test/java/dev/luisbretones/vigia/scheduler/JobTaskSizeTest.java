@@ -76,6 +76,11 @@ class JobTaskSizeTest extends JobTaskFixture {
 			}
 
 			@Override
+			public Optional<Instant> openStart(String jobId, Instant since, Instant now) {
+				return real.openStart(jobId, since, now);
+			}
+
+			@Override
 			public List<Long> sizes(String jobId, Instant since, Instant until) {
 				if (sizesFail) {
 					throw new DataAccessResourceFailureException("clave-secreta");
@@ -364,5 +369,29 @@ class JobTaskSizeTest extends JobTaskFixture {
 
 		assertThat(kinds()).isEqualTo("R");
 		assertThat(notifier.attempts.getFirst()).doesNotContain("ocupa");
+	}
+
+	@Test
+	void sinPoderLeerLosTamanosElAtascoTambienSale() {
+		JobTask task = watching(new JobDefinition(ID, SCHEDULE, Duration.ofHours(1), new SizeLimit(50, null)));
+		copies(task, 1000);
+		sizesFail = true;
+		store(at("2027-06-10T20:00:00+02:00")).saveStart(ID, new UUID(5, 1));
+		pasadaEn(task, "2027-06-10T21:00:00+02:00");
+
+		assertThat(notifier.attempts).singleElement().asString().contains("no ha terminado a tiempo");
+	}
+
+	// descartado por llegar fuera de orden, con la hora de llegada normal
+	@Test
+	void losTamanosDejanFueraLoDescartadoYLoQueLlegaDespues() {
+		RunStore runs = store(FIRST);
+		runs.save(ID, new UUID(4, 1), RunOutcome.SUCCESS, FIRST.minusSeconds(60), 1L);
+		runs.save(ID, new UUID(4, 2), RunOutcome.FAIL, FIRST.minusSeconds(20));
+		runs.save(ID, new UUID(4, 3), RunOutcome.SUCCESS, FIRST.minusSeconds(40), 2L);
+		store(FIRST.plusSeconds(1)).save(ID, new UUID(4, 4), RunOutcome.SUCCESS, FIRST, 3L);
+
+		assertThat(runs.sizes(ID, Instant.EPOCH, FIRST)).containsExactly(1L);
+		assertThat(runs.sizes(ID, Instant.EPOCH, FIRST.plusSeconds(1))).containsExactly(1L, 3L);
 	}
 }

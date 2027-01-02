@@ -15,5 +15,5 @@ import dev.luisbretones.vigia.state.ServiceStatus;
  * @param size
  *            null si no se ha comparado
  */
-record JobSummary(ServiceStatus status, Instant lastSuccess, boolean sizeWatched, SizeReading size) {
+record JobSummary(ServiceStatus status, Instant deadline, Instant lastSuccess, boolean sizeWatched, SizeReading size) {
 }

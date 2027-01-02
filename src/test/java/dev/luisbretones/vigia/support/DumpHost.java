@@ -114,6 +114,11 @@ public final class DumpHost {
 		return this;
 	}
 
+	/** Un mv que falla, como si no se pudiera dar el nombre definitivo. */
+	public void failingMove() throws IOException {
+		tool("mv", "#!/bin/bash\nexit 1\n");
+	}
+
 	/** Una variable más en el entorno del script. */
 	public void variable(String name, String value) {
 		environment.put(name, value);

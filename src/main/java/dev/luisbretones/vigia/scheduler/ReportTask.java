@@ -35,8 +35,8 @@ final class ReportTask extends AlertingTask {
 	private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("dd/MM/yyyy").withZone(MADRID);
 	private static final int HOUR = 9;
 	private static final Duration WEEK = Duration.ofDays(7);
-	// desajuste de reloj que se tolera, como en JdbcRunStore
-	private static final Duration MAX_AHEAD = Duration.ofMinutes(5);
+	// una pasada por minuto: lo mismo que tarda el aviso de trabajos sin comprobar
+	private static final int MAX_WAITS = 15;
 	private static final int MAX_CHECK_NAME = 60;
 
 	private final List<String> jobIds;
@@ -45,6 +45,7 @@ final class ReportTask extends AlertingTask {
 	private final Clock clock;
 	// enviado, pero aún sin apuntar en la base
 	private Instant sentSlot;
+	private int waits;
 
 	/**
 	 * summaries: los trabajos leídos en la última pasada, o null si aún no ha
@@ -70,18 +71,24 @@ final class ReportTask extends AlertingTask {
 			Instant now = clock.instant();
 			ZonedDateTime slot = lastMonday(now);
 			Instant last = store.lastSlot();
-			if (last.isAfter(now.plus(MAX_AHEAD))) {
-				// el reloj estuvo adelantado: si no, no habría informes hasta esa fecha
+			if (last.isAfter(slot.plusWeeks(1).toInstant())) {
+				// el reloj estuvo muy adelantado: si no, no habría informes hasta esa fecha
 				store.saveSlot(slot.toInstant());
 				return;
 			}
 			if (!last.isBefore(slot.toInstant())) {
 				return;
 			}
+			// quizá la base acaba de volver: la pasada siguiente los leerá
+			if (!jobs.keySet().containsAll(jobIds) && waits < MAX_WAITS) {
+				waits++;
+				return;
+			}
 			// se rehace en cada intento: nunca sale un "bien" de hace horas
 			String text = text(now, slot.plusWeeks(1), jobs, store.facts(jobIds, now.minus(WEEK)));
 			if (send(AlertText.append(null, text))) {
 				sentSlot = slot.toInstant();
+				waits = 0;
 				saveSent();
 			}
 		} catch (DataAccessException e) {
@@ -165,6 +172,10 @@ final class ReportTask extends AlertingTask {
 		String last = hasCopy ? ", último aviso de éxito " + DAY.format(job.lastSuccess()) : "";
 		if (job.status() == ServiceStatus.DOWN) {
 			return "caído" + (hasCopy ? last : ", sin ningún aviso de éxito");
+		}
+		if (!now.isBefore(job.deadline())) {
+			// la pasada aún no lo ha visto
+			return "plazo vencido" + last;
 		}
 		if (!hasCopy) {
 			return "aún no ha hecho ninguna copia";

@@ -1013,6 +1013,7 @@ se simplifica.
 - **Crecer no alerta:** suele ser normal. Lo dice el informe semanal si pasa del doble de la referencia.
 - **Una copia anómala** cuenta para el plazo, pero no recupera el trabajo. Entra en la lista, sin poder bajar la referencia: por muchas copias
   cortadas que lleguen seguidas, no se dan por normales. El archivo no se borra.
+- **Un trabajo retirado y repuesto** empieza de cero también aquí: no cuentan sus copias anteriores.
 - **Una bajada lenta** acaba saltando, porque se compara siempre con el nivel más alto.
 - **Si el cambio era bueno:** `size_since: "2027-01-10"` (un día, en Madrid). Solo cuentan las copias desde ese día, y se vuelve a aprender con 5.
   Una fecha futura, o sin `anomaly`, es un error al arrancar. El 🟢 llega con la copia siguiente, o al arrancar si después del 🔴 ya ha llegado otra.
@@ -1039,18 +1040,21 @@ Límites conocidos:
 - **Ni se pierde ni se repite:** se envía y después se apunta. Si falla el envío, se reintenta cada minuto con el texto rehecho. Si falla solo el
   apunte, se reintenta el apunte y no se vuelve a enviar. Si Vigía estaba parada, sale uno solo al volver. Si muere entre enviar y apuntar,
   se repite: mejor que perderlo.
-- **De un trabajo solo dice "bien" si** está declarado, su vigilante lo ha leído bien en la última pasada, no está caído, ha hecho alguna copia
-  buena desde que se vigila y la última tiene 7 días o menos. Si no, dice cuál es y por qué. Un trabajo retirado no aparece ni se cuenta.
+- **De un trabajo solo dice "bien" si** está declarado, su vigilante lo ha leído bien en la última pasada, no está caído, su plazo no ha vencido, y desde que
+  se vigila ha mandado algún éxito y el último es de hace 7 días o menos. Si no, dice cuál es y por qué. Un trabajo retirado no aparece ni se cuenta.
 - **El estado lo da el vigilante de cada trabajo**, en memoria, con lo que acaba de leer. El informe espera a la primera pasada. Descartado que
   lea él los trabajos: esa lectura también descarta ejecuciones con fecha futura y, desde otro hilo, podría tapar un `fail`.
 - **Sin base no hay informe.** Espera, y del problema avisa el 🔴 de la base. Nunca sale un "todo bien" sin haberla leído.
 - **No frena ni tapa alertas:** mensaje, hilo y conexión propios. El pool pasa de 5 a 6.
 - Cada informe dice cuándo será el siguiente.
+- **Si algún trabajo no se pudo leer,** espera hasta 15 minutos a que una pasada lo lea. Después sale, y dice cuál es.
 - **Habla de avisos, no de copias buenas:** una copia demasiado pequeña también llegó como un éxito, y llamarla buena contradiría su 🔴.
 
 Límites conocidos:
 
 - Que falte el informe lo tiene que notar Luis. El aviso automático es el heartbeat de la 2.5.
+- Si el reloj se adelanta unos días, sale un informe y se corrige después, el del lunes real puede no salir. El siguiente, sí.
+- Si el plazo vence entre la última pasada y el informe, un éxito de ese mismo minuto puede salir como "plazo vencido". No manda ningún 🔴.
 - Los checks caídos son los últimos guardados. Si Vigía vuelve un lunes, el informe puede salir antes de comprobarlos: su 🔴 llega después.
 - Si la pasada de los trabajos se atasca, su última lectura vale hasta 15 minutos. Después, todos salen como "no se ha podido leer".
 
