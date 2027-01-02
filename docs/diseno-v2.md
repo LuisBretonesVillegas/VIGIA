@@ -57,10 +57,17 @@ No se divide más. Cada commit lleva tests primero, suite completa y `seguridad`
 | Sacar la clave | 1. Modo `--vigia.migrate` y migración V7. 2. Vigía valida la versión sin `vigia_owner`; unidad y `env.example` | Hecho |
 | El fallo avisa | 3. Un `fail` da 🔴 en la pasada siguiente | Hecho |
 | Abrir la puerta | 4. Tokens en el YAML. 5. Servidor TLS, contrato y límites, sin conectar. 6. Conectarlo y quitar el bloqueo | Hecho |
-| Volcados | 7. Script común de aviso y volcados de PostgreSQL y MariaDB. 8. Guía y cierre | Pendiente |
+| Volcados | 7. Script común de aviso y volcados de PostgreSQL y MariaDB. 8. Guía y cierre | Hecho |
 
 `rompedor` da una sola vuelta, **al final del commit 6**: el riesgo está en la API. Da otra solo si encuentra algo grave.
 Al segundo fallo grave en el mismo sitio, se para y se simplifica. Los volcados se prueban con uno roto a propósito.
+
+**La 2.1 queda cerrada en el código el 2027-01-02.** Un test arranca Vigía entera, con su API y una base de verdad: un volcado cortado a
+propósito da un 🔴 y el siguiente bueno un 🟢, en PostgreSQL y en MariaDB. Queda para Luis:
+
+- **Instalarla y repetir esa prueba con los programas reales**, pasos G, H e I de "Conectar los trabajos". Los tests usan dobles de
+  `pg_dump`, `pg_restore` y `mariadb-dump`. Tampoco se han probado el Java del LXC ni las unidades de systemd.
+- Revisar las decisiones marcadas como pendientes en esta sección y el aplazamiento de abajo.
 
 ### Aplazado, y choca con `CLAUDE.md`
 
@@ -114,7 +121,7 @@ Todo esto se comprueba antes de esperar a la base. Ningún mensaje copia un hash
   Descartado aceptar dos hashes a la vez: un token viejo podría quedarse olvidado.
 
 Límite conocido: el token y su hash tienen la misma forma. Si alguien pega el token en `token_sha256`, Vigía no lo nota al
-arrancar: los avisos dan 401 y sale 🔴. La guía del commit 8 tiene que advertirlo.
+arrancar: los avisos dan 401 y sale 🔴. La guía lo advierte en su paso D.
 
 ### Contrato
 
@@ -490,7 +497,7 @@ las recuperaciones parciales.
 ### Antes de instalar
 
 Guía única. Vale para pasar **de la v1 directamente a la 2.1**: la 2.0 no está instalada. No se instala hasta cerrar la
-2.1. Los pasos de la API se completan en el commit 8.
+2.1. Los pasos de la API están en "Conectar los trabajos".
 
 1. **Java del LXC:** `java -version` tiene que dar 21 o más, y `java --list-modules | grep jdk.httpserver`, una línea.
 2. **Validar el `checks.yml` real con el jar nuevo**, sin trabajos, sin tocar la base ni Telegram. El puerto 1 no lo usa
@@ -523,12 +530,127 @@ Guía única. Vale para pasar **de la v1 directamente a la 2.1**: la 2.0 no est�
    `journalctl -u vigia -n 50` diga "Vigía en marcha", con el número de checks esperado, "0 trabajos" y sin `ERROR`. A los
    10 minutos, que siga igual y que `systemctl show vigia -p NRestarts` dé 0. Si se puede, parar un servicio de prueba y
    ver su 🔴 y su 🟢.
-9. **Después, la API:** certificado, tokens y trabajos, de uno en uno. Se escribe en el commit 8.
+9. **La API y el primer trabajo:** sigue en "Conectar los trabajos". No seguir hasta que el paso 8 esté bien.
 
 **Actualizar más adelante:** los mismos pasos. El 5 ya está hecho.
 
 **Volver atrás:** parar Vigía, reponer el jar, el YAML y `/etc/vigia/env` anteriores, y arrancar. La base no se toca: la v1
 no la usa, y una versión con base arranca aunque la base sea más nueva. La copia solo hace falta si se dañan los datos.
+
+### Conectar los trabajos
+
+De uno en uno, y cada paso se comprueba antes del siguiente. `IP_DE_VIGIA` es la IP fija del LXC. Todo se ejecuta como root.
+
+**A. Certificado, en el LXC de Vigía.** Vale 2 años:
+
+```bash
+cd /etc/vigia
+(umask 077; openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 730 \
+  -subj /CN=vigia -addext subjectAltName=IP:IP_DE_VIGIA -keyout api.key -out api.crt)
+chown root:vigia api.key && chmod 640 api.key && chmod 644 api.crt
+openssl x509 -in api.crt -noout -enddate -ext subjectAltName
+sudo -u vigia test -r /etc/vigia/api.key && echo "vigia la lee"
+```
+
+- La última orden tiene que decir "vigia la lee". Si no, `/etc/vigia` no deja pasar a `vigia`: `chmod 755 /etc/vigia`, y comprobar que
+  `env` y `migrate.env` siguen en 600 y de root.
+- `api.key` no sale de este equipo. `api.crt` no es secreto: es lo que se copia a los equipos de las copias.
+- **Apuntar en el calendario la fecha de `notAfter`, un mes antes.** Vigía solo avisa de la caducidad en su log, al arrancar.
+  Para mirarlo: `openssl x509 -in /etc/vigia/api.crt -noout -checkend 2592000` (30 días).
+
+**B. Abrir la API, aún sin trabajos.** Añadir a `/etc/vigia/env` y reiniciar con `systemctl restart vigia`:
+
+```
+VIGIA_API_ADDRESS=IP_DE_VIGIA
+VIGIA_API_CERT=/etc/vigia/api.crt
+VIGIA_API_KEY=/etc/vigia/api.key
+```
+
+`journalctl -u vigia -n 50` tiene que decir "API abierta en IP_DE_VIGIA:8443". Si sale el 🔴 de que no puede abrir su API, esa IP no es
+la del LXC o el puerto está ocupado. El router no debe tener ninguna redirección hacia ese puerto.
+
+**C. Preparar el equipo de la copia.** Hacen falta `bash`, `curl`, `openssl`, `gzip`, `flock` y el cliente de la base:
+`pg_dump` y `pg_restore` (de la versión del servidor o más nuevos), o `mariadb-dump`.
+
+1. La hora tiene que estar sincronizada (`timedatectl`): Vigía rechaza un aviso con más de 15 minutos de retraso o 5 de adelanto.
+2. Copiar los scripts: `install -o root -g root -m 755 vigia-dump-*.sh /usr/local/sbin/` y
+   `install -o root -g root -m 644 vigia-job.sh /usr/local/sbin/`. Van juntos en la misma carpeta.
+3. `install -d -m 700 /root/.vigia`, copiar ahí `api.crt` y `echo https://IP_DE_VIGIA:8443 > /root/.vigia/url`.
+4. La carpeta de los volcados, de root y solo suya: `install -d -o root -g root -m 700 /ruta/volcados`. Si otro usuario pudiera
+   escribir en ella, podría cambiar un volcado o hacer que root escribiera en otro archivo.
+5. Comprobar la red y el certificado: la primera orden tiene que dar 401, y la segunda un error de certificado (60):
+
+   ```bash
+   curl -q -s -o /dev/null -w '%{http_code}\n' --cacert /root/.vigia/api.crt --capath /dev/null -X POST \
+     https://IP_DE_VIGIA:8443/api/v1/checkins/prueba
+   curl -q -s -o /dev/null https://IP_DE_VIGIA:8443/; echo $?
+   ```
+
+**D. Token del trabajo.** En el equipo de la copia, con las dos órdenes de la sección "Tokens", después de `id=dump-documentos`. La
+segunda enseña el hash.
+
+> **En el YAML va el hash, nunca el token.** Los dos tienen 64 cifras y Vigía no los distingue. Si se pega el token, los avisos
+> dan 401, sale 🔴 y el token queda escrito donde no debe: hay que crear otro. El token solo está en `ID.header`.
+
+**E. Declarar el trabajo.** Añadirlo a `checks.yml` con el formato de `checks.example.yml`. El `schedule` es la hora de Madrid a la que se
+lanzará de verdad, y `grace` cubre lo que tarda el volcado más 15 minutos. Guardar antes una copia del YAML: con un error, Vigía no
+arranca y los checks quedan sin vigilar. Reiniciar y ver "1 trabajos" en el log. Comprobar el token
+desde el equipo de la copia, sin guardar nada en Vigía:
+
+```bash
+curl -q -s -o /dev/null -w '%{http_code}\n' --cacert /root/.vigia/api.crt --capath /dev/null \
+  -H @/root/.vigia/$id.header --data comprobar https://IP_DE_VIGIA:8443/api/v1/checkins/$id
+```
+
+**400 es lo correcto:** el token vale y el cuerpo no. Con 401, el hash o el `id` no son los suyos.
+
+**F. Conexión con la base.** Con `(umask 077; nano /root/.vigia/$id.pg)`, o `$id.cnf` en MariaDB, y el contenido que dice la cabecera
+de cada script. Mejor un usuario solo para copias:
+
+- PostgreSQL: con permiso de conexión y el rol `pg_read_all_data`.
+- MariaDB (permisos sin probar): `SELECT, SHOW VIEW, TRIGGER, EVENT, LOCK TABLES` sobre esa base. Para incluir las rutinas de otros usuarios hace falta además
+  `SHOW CREATE ROUTINE` (desde la 11.3) o `SELECT` sobre `mysql.proc`. Sin él, mirar que no falte ninguna en el volcado.
+
+**G. Provocar un fallo y ver su 🔴.** Un mínimo imposible hace que el volcado sea malo sin romper nada:
+
+```bash
+vigia-dump-postgres.sh $id /ruta/volcados 999999999999999; echo $?       # en MariaDB, la base al final
+```
+
+Tiene que dar 1, no dejar ningún archivo nuevo (`ls -la /ruta/volcados`) y en un minuto llegar **un** 🔴 "ha avisado de que falló".
+
+**H. El volcado bueno y su 🟢.** La misma orden con un mínimo real, por ejemplo la mitad de lo que suele ocupar. Tiene que dar 0, dejar
+el archivo y en un minuto llegar **un** 🟢. Si da 2, el volcado es bueno pero no ha avisado: el motivo está en la salida.
+
+**I. Lo que no se ha podido probar en el equipo de desarrollo**, con los programas reales. Con `f` en el volcado del paso H:
+
+| Qué | Orden | Tiene que dar |
+|---|---|---|
+| Un volcado de PostgreSQL cortado se detecta | `head -c -100 "$f" > /root/cortado; pg_restore --file=/dev/null /root/cortado; echo $?` | Distinto de 0 |
+| La última línea de MariaDB es la esperada | `gzip -dc "$f" \| tail -n 1` | `-- Dump completed on ...` |
+| Una contraseña mala falla y no se escribe | Cambiarla en `.pg` o `.cnf` y repetir H | 1, 🔴 y la clave no sale |
+| La contraseña no está en los argumentos | Durante un volcado, `ps -ef \| grep dump` | Solo la ruta de su archivo |
+| Disco lleno | `mkdir /root/lleno && mount -t tmpfs -o size=64k tmpfs /root/lleno`, y lanzar H con esa carpeta | 1 y 🔴 |
+| Se restaura de verdad | Restaurarlo en una base nueva y vacía, nunca en la real | Están los datos |
+
+Después de cada 🔴, repetir H para ver su 🟢. Al acabar, `umount /root/lleno`, y borrar esa carpeta y `/root/cortado`.
+
+**J. Programarlo**, con cron o un timer de systemd, a la hora del `schedule`. `timedatectl` tiene que decir Europe/Madrid. En cron, con
+la ruta completa: `/usr/local/sbin/vigia-dump-postgres.sh ID CARPETA MINIMO`. Con systemd, `TimeoutStopSec=11min`: si no, al apagar el equipo se
+pierde un aviso a medias (saldría 🔴 por el plazo). A la mañana siguiente, comprobar que hay un volcado nuevo y ningún 🔴.
+Solo entonces, el trabajo siguiente, desde el paso C en otro equipo o desde el D en el mismo.
+
+**Renovar el certificado**, sin que se pierda ningún aviso. Probado en local que curl acepta los dos a la vez:
+
+1. En el LXC, repetir A con otros nombres: `api-nuevo.key` y `api-nuevo.crt`.
+2. En cada equipo de copias, **añadirlo** al viejo: `cat api-nuevo.crt >> /root/.vigia/api.crt`.
+3. En el LXC, lejos de la hora de las copias, `mv` de los dos nuevos sobre `api.key` y `api.crt`, y reiniciar Vigía.
+4. Repetir en cada equipo la comprobación del paso E: 400. Entonces dejar en su `api.crt` solo el nuevo.
+
+Si la clave se hubiera filtrado, no dejar los dos: sustituir el certificado en todos los equipos en el momento.
+
+**Quitar un trabajo:** primero su cron, después su entrada del YAML, y reiniciar. Sale un ⚠️ que lo nombra. Por último, borrar su
+`.header` y su `.pg` o `.cnf`.
 
 ## Alertas
 
