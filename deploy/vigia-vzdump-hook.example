@@ -1,0 +1,22 @@
+#!/bin/bash
+# Lo que llama vzdump en cada fase de un trabajo de copia. Uno por trabajo:
+# copiarlo como /usr/local/sbin/vigia-hook-ID (de root, permisos 755) y cambiar
+# los dos valores. Va en el trabajo (su opción script), nunca en
+# /etc/vzdump.conf: ahí lo usaría también una copia manual de una sola máquina.
+#
+# Termina siempre con 0, en unos 6 segundos como mucho: con otro código, vzdump
+# da por fallada la copia, y si el hook se cuelga, espera sin límite. La salida
+# va cerrada porque vzdump espera también a cualquier proceso que la herede.
+#
+# Para quitarlo, PRIMERO se quita del trabajo y después se borra: si falta,
+# vzdump no copia nada.
+
+exec < /dev/null > /dev/null 2>&1
+
+id=vzdump-noche
+# máquinas que tiene que haber copiado, como poco. Poner el número exacto: así se
+# nota si falta una
+min_guests=5
+
+/usr/bin/timeout -k 1 5 /bin/bash /usr/local/sbin/vigia-vzdump.sh "$id" "$min_guests" "$PPID" "$@"
+exit 0

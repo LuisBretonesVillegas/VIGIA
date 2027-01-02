@@ -6,6 +6,8 @@
 #   keep      la deja como definitiva y da valor a $reported y $unreported, lo que
 #             se dice según llegue o no el aviso; si no puede, no termina con 0
 #   discard   borra lo que ha dejado a medias esta ejecución
+# Una señal puede llegar en cualquier momento: lo que use discard necesita un
+# valor antes de vigia_begin.
 # Los volcados ya las tienen al final de este archivo: les basta vigia_job.
 #
 # En $VIGIA_HOME (/root/.vigia si no se indica, permisos 700):
@@ -32,10 +34,12 @@ say() {
 	printf '%s: %s\n' "$job" "$*" >&2
 }
 
-# report RUTA. Un solo run_id y una sola hora de fin en todos los intentos. El
-# token solo lo lee curl, de su archivo: no pasa por variables ni argumentos.
+# report RUTA. Un solo run_id y una sola hora de fin en todos los intentos; un
+# inicio (/start) no lleva hora. El token solo lo lee curl, de su archivo: no
+# pasa por variables ni argumentos.
 report() {
-	local url code left start=0 now=0
+	local url code left start=0 now=0 data="run_id=$run_id"
+	[ "$1" = /start ] || data+="&finished_at=$finished_at"
 	url=$(head -n 1 -- "$VIGIA_HOME/url")
 	if [[ ! $url =~ ^https://[0-9.]+(:[0-9]+)?$ ]]; then
 		say "$VIGIA_HOME/url no tiene la forma https://IP:PUERTO; el aviso no ha llegado"
@@ -49,7 +53,7 @@ report() {
 		code=$(curl -q --silent --show-error --output /dev/null --write-out '%{http_code}' \
 			--proto '=https' --noproxy '*' --cacert "$VIGIA_HOME/api.crt" --capath /dev/null \
 			--connect-timeout 10 --max-time 40 -H "@$VIGIA_HOME/$job.header" \
-			--data "run_id=$run_id&finished_at=$finished_at" "$url/api/v1/checkins/$job$1")
+			--data "$data" "$url/api/v1/checkins/$job$1")
 		case $code in
 		204) return 0 ;;
 		4[0-9][0-9])

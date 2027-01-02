@@ -665,7 +665,7 @@ No se divide más. Cada commit lleva los tests primero, la suite completa y `seg
 |---|---|---|
 | Ejecución atascada | 1. V9, `max_runtime` y motor. 2. Ruta `/start` | Hecho |
 | Parte común | 3. Separar `vigia-job.sh` sin cambiar los volcados | Hecho |
-| vzdump | 4. Hook y emisor | Pendiente |
+| vzdump | 4. Hook y emisor | Hecho |
 | rsync y cierre | 5. Script de rsync. 6. Guía y cierre | Pendiente |
 
 `rompedor` da **una sola vuelta en toda la entrega, al final del commit 5**, centrada en el hook, el emisor y rsync con borrado. Da otra solo
@@ -749,17 +749,22 @@ El `start` de rsync sale en segundo plano y sin heredar el cerrojo, para no retr
   Ejecuta `vigia-vzdump.sh` con la salida cerrada y un tope de 5 segundos, y **termina siempre con 0**, aunque `vigia-vzdump.sh` falte, esté roto
   o se cuelgue. El plan decía un enlace con el `id` en su nombre: así un error de nuestro código no llega a vzdump.
 - **El hook no usa la red.** Apunta la fase en `/run/vigia` y lanza el emisor con `setsid`, fuera de vzdump. El emisor reintenta unos 10 minutos.
-- **Solo se atienden** `job-start`, `backup-end`, `backup-abort`, `log-end`, `job-end` y `job-abort`. Las demás salen al momento.
+- **Solo se atienden** `job-start`, `backup-start`, `backup-end`, `backup-abort`, `log-end`, `job-end` y `job-abort`. Las demás salen al momento.
 - **Los apuntes son de un proceso, no de un trabajo.** El archivo lleva el PID de vzdump y su hora de arranque, que no se repiten juntos. Una fase
   solo escribe en los de su propio vzdump, y `job-start` borra los de ese trabajo que dejó otro: con el cerrojo cogido, ya están muertos. Así
   ni una copia que espera, ni una manual, ni una cortada con `kill -9` cuentan en otra.
-- **La copia es buena solo si** llega `job-end`, no hay ningún `backup-abort`, hay tantos `backup-end` como `log-end` y se alcanza el mínimo de
-  máquinas. Ese mínimo detecta que alguien las quitó del trabajo. Si faltan los apuntes o no se pudo escribir uno, `/fail`.
+- **La copia es buena solo si** llega `job-end`, no hay ningún `backup-abort`, hay tantos `backup-start` como `backup-end` y como `log-end`, y se
+  alcanza el mínimo de máquinas. Ese mínimo tiene que ser el número exacto: detecta que alguien las quitó del trabajo, o que una falló antes
+  de `backup-start` y además se perdieron sus dos avisos. Si faltan los apuntes o no se pudo escribir uno, `/fail`.
 - El `start` sale en `job-start`, no en `job-init`: el tiempo de espera del cerrojo no cuenta como copia.
 - El hook se pone **en el trabajo, nunca en `/etc/vzdump.conf`**: ahí, una copia manual de una sola máquina lo usaría también.
 - En un clúster, cada nodo necesita su propio `id`.
+- El emisor escribe lo que pasa en el registro del sistema: `journalctl -t vigia-vzdump`.
+- **Para la guía (commit 6), sin probar:** el hook se pone con `pvesh set /cluster/backup/TRABAJO --script /usr/local/sbin/vigia-hook-ID`. Solo puede
+  `root@pam` (`API2/Backup.pm`, 43). Hacen falta `curl`, `setsid`, `timeout` y `logger` en el nodo, y `/root/.vigia` como en la 2.1.
 
-Límites conocidos: si se corta la luz o se mata vzdump con `kill -9`, avisan `max_runtime` o el plazo. Que vzdump diga que acabó bien no
+Límites conocidos: si se corta la luz o se mata vzdump con `kill -9`, avisan `max_runtime` o el plazo. Un hook bloqueado en el
+núcleo (disco del sistema colgado) no lo corta ni KILL: ahí no hay tope. Que vzdump diga que acabó bien no
 demuestra que la copia se restaure. Un emisor cortado al apagar el equipo pierde el aviso, y sale 🔴 por el plazo.
 
 ### rsync: diseño (commit 5)
