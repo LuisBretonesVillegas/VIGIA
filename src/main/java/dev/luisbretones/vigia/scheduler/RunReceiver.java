@@ -27,7 +27,11 @@ final class RunReceiver {
 	}
 
 	SaveResult receive(UUID runId, RunOutcome outcome, Instant finishedAt) {
-		SaveResult result = store.save(job.id(), runId, outcome, finishedAt);
+		return receive(runId, outcome, finishedAt, null);
+	}
+
+	SaveResult receive(UUID runId, RunOutcome outcome, Instant finishedAt, Long bytes) {
+		SaveResult result = store.save(job.id(), runId, outcome, finishedAt, bytes);
 		if (result == SaveResult.REPEATED_DIFFERENT) {
 			// primero el aviso: un fallo del log no puede perderlo
 			watcher.reportContradiction(runId, outcome);

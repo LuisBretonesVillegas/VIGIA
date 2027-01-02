@@ -71,7 +71,12 @@ public final class JobScheduler {
 		return new CheckinReceiver() {
 			@Override
 			public SaveResult receive(String jobId, UUID runId, RunOutcome outcome, Instant finishedAt) {
-				return receivers.get(jobId).receive(runId, outcome, finishedAt);
+				return receive(jobId, runId, outcome, finishedAt, null);
+			}
+
+			@Override
+			public SaveResult receive(String jobId, UUID runId, RunOutcome outcome, Instant finishedAt, Long bytes) {
+				return receivers.get(jobId).receive(runId, outcome, finishedAt, bytes);
 			}
 
 			@Override

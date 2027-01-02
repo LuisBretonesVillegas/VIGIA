@@ -40,6 +40,11 @@ public final class JdbcRunStore implements RunStore {
 
 	@Override
 	public SaveResult save(String jobId, UUID runId, RunOutcome outcome, Instant finishedAt) {
+		return save(jobId, runId, outcome, finishedAt, null);
+	}
+
+	@Override
+	public SaveResult save(String jobId, UUID runId, RunOutcome outcome, Instant finishedAt, Long bytes) {
 		if (jobId == null || jobId.isEmpty() || runId == null || outcome == null) {
 			throw new IllegalArgumentException("Faltan datos de la ejecución");
 		}
@@ -50,8 +55,8 @@ public final class JdbcRunStore implements RunStore {
 		// la vez, la clave primaria deja entrar solo uno
 		List<Integer> counts = jdbc.queryForObject("""
 				WITH saved AS (
-					INSERT INTO job_run (job_id, run_id, outcome, received_at, finished_at)
-					VALUES (?, ?, ?, ?, ?)
+					INSERT INTO job_run (job_id, run_id, outcome, received_at, finished_at, bytes)
+					VALUES (?, ?, ?, ?, ?, ?)
 					ON CONFLICT DO NOTHING
 					RETURNING *),
 				late AS (
@@ -66,7 +71,7 @@ public final class JdbcRunStore implements RunStore {
 					RETURNING 1)
 				SELECT (SELECT count(*) FROM saved), (SELECT count(*) FROM late)
 				""", (row, n) -> List.of(row.getInt(1), row.getInt(2)), jobId, runId, outcome.name(),
-				OffsetDateTime.ofInstant(now, ZoneOffset.UTC), finished);
+				OffsetDateTime.ofInstant(now, ZoneOffset.UTC), finished, bytes);
 		if (counts.get(0) == 1) {
 			if (counts.get(1) == 1) {
 				log.warn("trabajo {}: un {} ha llegado fuera de orden y no cuenta, otra ejecución terminó después",

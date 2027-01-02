@@ -50,7 +50,7 @@ class JobStartMigrationTest {
 		execute(old.app(), "INSERT INTO job_run (job_id, run_id, outcome, received_at) VALUES ('dump', " + RUN
 				+ ", 'SUCCESS', now())");
 
-		assertThat(old.migrate()).isEqualTo(1);
+		assertThat(old.migrate()).isEqualTo(2);
 
 		assertThat(old.hasTable("job_start")).isTrue();
 		assertThat(new JdbcTemplate(old.owner()).queryForObject("SELECT count(*) FROM job_run", Integer.class))

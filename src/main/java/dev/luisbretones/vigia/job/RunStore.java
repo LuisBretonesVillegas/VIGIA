@@ -16,6 +16,14 @@ public interface RunStore {
 	 */
 	SaveResult save(String jobId, UUID runId, RunOutcome outcome, Instant finishedAt);
 
+	/** Con el tamaño de la copia en bytes; null si no se sabe. */
+	default SaveResult save(String jobId, UUID runId, RunOutcome outcome, Instant finishedAt, Long bytes) {
+		if (bytes != null) {
+			throw new UnsupportedOperationException();
+		}
+		return save(jobId, runId, outcome, finishedAt);
+	}
+
 	/** Una ejecución sin hora de fin conocida. */
 	default SaveResult save(String jobId, UUID runId, RunOutcome outcome) {
 		return save(jobId, runId, outcome, null);

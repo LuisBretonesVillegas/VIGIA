@@ -55,7 +55,7 @@ class DatabaseProbeMigrationTest {
 		TestPostgres old = TestPostgres.emptyDatabase();
 		Flyway.configure().dataSource(old.owner()).target("4").load().migrate();
 
-		assertThat(old.migrate()).isEqualTo(5);
+		assertThat(old.migrate()).isEqualTo(6);
 
 		assertThat(rows(old)).isEqualTo(1);
 		assertThat(new JdbcTemplate(old.owner())

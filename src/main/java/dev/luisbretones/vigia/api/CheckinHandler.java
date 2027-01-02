@@ -126,18 +126,19 @@ final class CheckinHandler implements HttpHandler {
 			});
 		}
 		CheckinBody body = CheckinBody.parse(bytes);
-		if (body == null) {
+		RunOutcome outcome = route.group(2) == null ? RunOutcome.SUCCESS : RunOutcome.FAIL;
+		if (body == null || outcome == RunOutcome.FAIL && body.bytes() != null) {
 			return 400;
 		}
 		Instant now = clock.instant();
 		if (body.finishedAt().isBefore(now.minus(MAX_AGE)) || body.finishedAt().isAfter(now.plus(MAX_AHEAD))) {
 			return 422;
 		}
-		RunOutcome outcome = route.group(2) == null ? RunOutcome.SUCCESS : RunOutcome.FAIL;
-		return save(jobId, () -> switch (receiver.receive(jobId, body.runId(), outcome, body.finishedAt())) {
-			case NEW, REPEATED_SAME -> 204;
-			case REPEATED_DIFFERENT -> 409;
-		});
+		return save(jobId,
+				() -> switch (receiver.receive(jobId, body.runId(), outcome, body.finishedAt(), body.bytes())) {
+					case NEW, REPEATED_SAME -> 204;
+					case REPEATED_DIFFERENT -> 409;
+				});
 	}
 
 	private static int tooMany(HttpExchange exchange, long seconds) {

@@ -15,8 +15,8 @@ Lo observable es su ausencia, y solo si se sabe cuándo debía haber terminado.
 | `schedule` | `0 2 * * *` | Cron, en Europe/Madrid |
 | `grace` | `PT2H` | Tolerancia tras la hora prevista, 7 días como mucho |
 | `max_runtime` | `PT1H` | Opcional. Máximo entre `start` y el final, 7 días como mucho |
-| `min_bytes` | `50MB` | Tamaño mínimo |
-| `anomaly` | `0.5` | Desviación máxima respecto a la mediana reciente (entrega 2.4) |
+| `anomaly` | `"0.5"` | Opcional. Caída máxima del tamaño respecto a su referencia (entrega 2.4) |
+| `size_since` | `"2027-01-10"` | Opcional. Solo cuentan los tamaños desde ese día (entrega 2.4) |
 
 Plazo = siguiente ejecución prevista tras el último éxito + `grace`. Sin éxitos, ver el inicio de vigilancia.
 El cron se escribe con 5 campos; Vigía añade el de segundos que pide Spring.
@@ -38,7 +38,7 @@ espera una vez, en la primera, y en marzo a las 03:00. Es la regla del cron de D
 | `success` con tamaño anómalo | UP a DOWN | Tamaño fuera de rango |
 | `success` válido | DOWN a UP | Recuperado |
 
-`min_bytes` y el tamaño anómalo no existen todavía: ver "Aplazado" en la API. `start` y `max_runtime`, en la entrega 2.2.
+`start` y `max_runtime`, en la entrega 2.2. El tamaño anómalo, en la 2.4. El mínimo de bytes lo exige el script, no Vigía.
 
 En los check-ins no hay `PENDING_DOWN`: la tolerancia ya va en el plazo. Los checks HTTP y ping
 de la v1 no cambian.
@@ -75,9 +75,9 @@ propósito da un 🔴 y el siguiente bueno un 🟢, en PostgreSQL y en MariaDB. 
 
 | Qué | Cuándo | Por qué |
 |---|---|---|
-| Bytes, duración, sha256 y código de salida, y `min_bytes` | 2.4 | Nada los usa hasta entonces. Hasta la 2.4, el tamaño lo comprueba el script |
+| Bytes, duración, sha256 y código de salida, y `min_bytes` | Resuelto en la 2.4 | Solo se envían los bytes. Lo demás no lo usa nadie |
 | Motivo del fallo | Sin fecha | Es texto ajeno que acabaría en Telegram. El 🔴 dice que el trabajo avisó de que falló |
-| Purga de `job_run` | Se revisa en la 2.4 | Una copia diaria son 365 filas al año. Purgar daría a Vigía permiso para borrar historial |
+| Purga de `job_run` | Aplazada otra vez en la 2.4 | Una copia diaria son 365 filas al año. Purgar daría a Vigía permiso para borrar historial |
 
 ### Servidor
 
@@ -131,7 +131,7 @@ arrancar: los avisos dan 401 y sale 🔴. La guía lo advierte en su paso D.
 | POST | `/api/v1/checkins/{id}/start` | Ha empezado. Su cuerpo es solo `run_id=<uuid>`: ver la entrega 2.2 |
 
 Cabecera `Authorization: Bearer <token>`. Cuerpo `run_id=<uuid>&finished_at=<segundos Unix>`: los dos campos son
-obligatorios, una vez cada uno y sin ninguno más. Descartado JSON: exige otra librería.
+obligatorios, una vez cada uno. Desde la 2.4, el éxito admite además `&bytes=<número>` al final. Descartado JSON: exige otra librería.
 
 | Código | Significado |
 |---|---|
@@ -969,6 +969,100 @@ terminó bien", y ninguno más al reiniciar Vigía. Al volver a ejecutarlo, un �
 ### Cambio propuesto en `CLAUDE.md`, para que lo haga Luis
 
 En "Pasa a DOWN si", cambiar "un `start` supera `max_runtime`" por "un `start` supera `max_runtime` (opcional)". Nada más.
+
+## Tamaños anómalos e informe semanal (entrega 2.4)
+
+Plan aprobado el 2027-01-02 por el Claude de Windows con permiso de Luis, que también decidió dejar la 2.3 para el final. Todas las
+decisiones de esta sección son **por Claude con permiso de Luis, pendientes de que lo revise**. Esta sección basta para seguir sin haber
+visto la conversación en que se decidió.
+
+### Pasos de la 2.4
+
+No se divide más. Cada commit lleva los tests primero, la suite completa y `seguridad` APTO (el 5 solo cambia documentación).
+
+| Paso | Commits | Estado |
+|---|---|---|
+| El tamaño llega | 1. V10 (`job_run.bytes`) y API. 2. Los volcados lo envían | Hecho el 1 |
+| Tamaño anómalo | 3. `anomaly` y `size_since` en el YAML, cálculo y 🔴 | Pendiente |
+| Informe semanal | 4. V11 (`weekly_report`), texto y envío | Pendiente |
+| Guía y cierre | 5. Solo documentación | Pendiente |
+
+`rompedor` da **una sola vuelta, al final del commit 4**. Da otra solo si encuentra algo grave. Al segundo fallo grave en el mismo sitio,
+se simplifica.
+
+### Metadatos: solo el tamaño
+
+- El éxito lleva un campo opcional más, al final: `run_id=<uuid>&finished_at=<segundos>&bytes=<número>`. `/fail` y `/start` no lo admiten (400).
+- **Fuera:** la duración (del atasco se ocupa `max_runtime`), el sha256 (nadie lo compararía) y el código de salida (ya lo dice `/fail`).
+- **Script viejo con Vigía nueva:** vale igual. Pero si el trabajo tiene `anomaly`, un éxito sin `bytes` recibe un 422 y no se guarda: el
+  script termina con 2 y sale 🔴 por el plazo. Aceptarlo sería creer que se vigila el tamaño.
+- **Script nuevo con Vigía vieja:** 400. La copia se conserva, el script termina con 2 y sale un 🔴 falso por el plazo, nunca un silencio.
+- **Orden de instalación:** Vigía, después los scripts y, al final, `anomaly` en el YAML. Para volver atrás, al revés.
+- Si se repite un `run_id` con otro tamaño, vale el primero, como con todo lo demás.
+
+### Tamaño anómalo
+
+- **`min_bytes` no va al YAML.** El script de cada volcado ya exige un mínimo y avisa con `/fail`. Dos mínimos en dos sitios acabarían siendo
+  distintos.
+- **Referencia:** la mediana de 5 copias seguidas más alta que ha habido desde `size_since`. Sube sola y nunca baja sola. Se calcula en cada
+  pasada con los éxitos no descartados anteriores a la última copia, por orden de llegada. No se guarda nada más y un reinicio no la cambia.
+- **Empieza con 5 copias anteriores.** Hasta entonces solo protege el mínimo del script.
+- **Encoger es un 🔴:** `anomaly: "0.5"` es la caída máxima. Si la última copia ocupa menos del 50 % de la referencia, el trabajo cae. Justo el
+  50 % vale. Con `"0.3"`, el mínimo aceptado es el 70 %.
+- **El 🔴 dice** el tamaño recibido, la referencia y el mínimo aceptado.
+- **Crecer no alerta:** suele ser normal. Lo dice el informe semanal si pasa del doble de la referencia.
+- **Una copia anómala** cuenta para el plazo, pero no recupera el trabajo. Entra en la lista, sin poder bajar la referencia: por muchas copias
+  cortadas que lleguen seguidas, no se dan por normales. El archivo no se borra.
+- **Una bajada lenta** acaba saltando, porque se compara siempre con el nivel más alto.
+- **Si el cambio era bueno:** `size_since: "2027-01-10"` (un día, en Madrid). Solo cuentan las copias desde ese día, y se vuelve a aprender con 5.
+  Una fecha futura, o sin `anomaly`, es un error al arrancar. El 🟢 llega con la copia siguiente.
+- **Un solo 🔴:** mismo estado DOWN que el fallo, el plazo y el atasco. Si no se pueden leer los tamaños, esos 🔴 salen igual, el 🟢 espera y a los
+  15 minutos sale el aviso de que no se puede comprobar ese trabajo.
+- **vzdump y rsync no lo usan.** En vzdump la suma cambia al añadir máquinas, y ya se exige su número exacto. En rsync lo copiado cada día
+  varía, y ya hay marcas y máximo de borrados. Con `anomaly` darían siempre 422.
+
+Límites conocidos:
+
+- Si falta menos de lo que permite `anomaly`, no se nota.
+- **Un pico de tres copias grandes en cinco seguidas sube la referencia para siempre.** Las normales que vengan después dan 🔴 hasta poner
+  `size_since`.
+- Si entre dos pasadas llegan una copia anómala y otra buena, no hay 🔴.
+
+### Informe semanal
+
+- **Lunes a las 09:00 de Madrid**, también sin trabajos. El cambio de hora es en domingo: esa hora existe siempre y una sola vez.
+- **V11, `weekly_report`:** una fila con el último lunes ya atendido. `vigia_app` solo puede leerla y cambiar esa hora. Nace con la hora de la
+  migración, así que el primer informe sale el lunes siguiente.
+- **Ni se pierde ni se repite:** se envía y después se apunta. Si falla el envío, se reintenta cada minuto con el texto rehecho. Si falla solo el
+  apunte, se reintenta el apunte y no se vuelve a enviar. Si Vigía estaba parada, sale uno solo al volver. Si muere entre enviar y apuntar,
+  se repite: mejor que perderlo.
+- **De un trabajo solo dice "bien" si** está declarado, su vigilante lo ha leído bien en la última pasada, no está caído, ha hecho alguna copia
+  buena desde que se vigila y la última tiene 7 días o menos. Si no, dice cuál es y por qué. Un trabajo retirado no aparece ni se cuenta.
+- **El estado lo da el vigilante de cada trabajo**, en memoria, con lo que acaba de leer. El informe espera a la primera pasada. Descartado que
+  lea él los trabajos: esa lectura también descarta ejecuciones con fecha futura y, desde otro hilo, podría tapar un `fail`.
+- **Sin base no hay informe.** Espera, y del problema avisa el 🔴 de la base. Nunca sale un "todo bien" sin haberla leído.
+- **No frena ni tapa alertas:** mensaje, hilo y conexión propios. El pool pasa de 5 a 6.
+- Cada informe dice cuándo será el siguiente.
+
+Límite conocido: que falte el informe lo tiene que notar Luis. El aviso automático es el heartbeat de la 2.5.
+
+### Purga: aplazada
+
+`job_run` crece 365 filas al año por cada trabajo diario, y `job_start` otras tantas como mucho. Con 20 trabajos son 7300 al año. Purgar borraría
+además la referencia de tamaño. **Revisarla si `job_run` pasa de 100 000 filas** (unos 13 años a ese ritmo) o si hay trabajos cada pocos minutos.
+Se haría con una orden aparte de `vigia_owner`: `vigia_app` no recibe DELETE.
+
+### Descartado en la 2.4
+
+- Dar por bueno un tamaño tras varias copias iguales: aceptaría un fallo que se repite cada noche.
+- La mediana de las últimas copias sin más: baja con una bajada lenta, y con varias copias cortadas seguidas.
+- Una orden o una ruta para aceptar el cambio: otra puerta que proteger, cuando basta con el YAML.
+- Poner el informe en el hilo de los trabajos: con Telegram colgado, retrasaría un 🔴.
+
+### Cambios de la 2.4 propuestos en `CLAUDE.md`, para que los haga Luis
+
+- En "Señales", cambiar "`success` (bytes, duración, sha256, código de salida) y `fail` (motivo)" por "`success` (bytes, opcional) y `fail`".
+- En "Pasa a DOWN si", cambiar "el tamaño se desvía demasiado de la mediana reciente" por "el tamaño baja demasiado respecto a su referencia".
 
 ## Alertas
 
