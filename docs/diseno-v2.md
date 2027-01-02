@@ -142,9 +142,9 @@ obligatorios, una vez cada uno y sin ninguno más. Descartado JSON: exige otra l
 - **Idempotencia:** el script crea el `run_id` una vez y lo repite en cada reintento.
 - **Aviso atrasado:** `finished_at` evita que el aviso de ayer cuente como el de hoy. Un reloj mal puesto da 🔴, no
   silencio. Descartado un `run_id` emitido por `start`: exige otra tabla y otra llamada.
-- **El aviso nunca hace fallar la copia:** `curl` lleva `--cacert` (nunca `-k`), `-H @archivo`, tiempo máximo y unos 10
-  minutos de reintentos, menos que los 15 del margen. Si no lo consigue, escribe en stderr y el script sale con el
-  código de la copia.
+- **El aviso nunca estropea la copia:** `curl` lleva `--cacert` (nunca `-k`), `-H @archivo`, tiempo máximo y unos 10
+  minutos de reintentos, menos que los 15 del margen. Si no lo consigue, el volcado se conserva, lo dice en stderr y el
+  script termina distinto de 0.
 
 ### Límites de la API
 
@@ -203,11 +203,35 @@ Lo mismo pasa si se atrasa el reloj de Vigía, porque entre los avisos que cuent
 
 ### Volcados (commits 7 y 8)
 
-- Un script común de aviso y dos volcados, en `deploy/`, para PostgreSQL y MariaDB. Avisan de que terminó bien solo si el
-  volcado salió con 0 y supera la comprobación: `pg_restore -f /dev/null` en PostgreSQL, y en MariaDB `gzip -t` y la
-  línea final `Dump completed`. Si no, avisan con `/fail`.
-- Un volcado roto nunca sustituye al último bueno. Las contraseñas no van en la línea de comandos.
-- **La entrega se cierra** cuando un volcado roto a propósito da 🔴 y el siguiente bueno da 🟢.
+Tres archivos en `deploy/`: `vigia-job.sh`, la parte común, y `vigia-dump-postgres.sh` y `vigia-dump-mariadb.sh`, que la cargan.
+
+- **Un volcado es bueno si** el programa termina con 0 (también dentro de la tubería), llega al mínimo de bytes y se lee
+  entero: `pg_restore --file=/dev/null` en PostgreSQL, y en MariaDB `gzip -t` y la línea final `Dump completed`.
+- Se escribe con otro nombre y se renombra al final. Cada volcado tiene su propio nombre, así que nunca pisa otro.
+- **Todo sale por un solo sitio**, que da por malo el volcado mientras no se demuestre lo contrario. Un error, una señal o el
+  disco lleno acaban en `/fail`. De un volcado malo solo se borra el archivo a medias de esa ejecución.
+- **Sin aviso no hay éxito:** reintenta unos 10 minutos con el mismo `run_id` y la misma hora de fin, y termina con 2 aunque
+  el volcado sea bueno. El plan decía salir con el código de la copia; lo cambió el encargo del 2027-01-02, para que systemd
+  o cron también lo noten.
+
+Decidido por Claude el 2027-01-02, pendiente de que Luis lo revise:
+
+- **Dos a la vez:** la segunda se retira con 75 y **no avisa**. Descartado un `/fail`: llegaría con una hora posterior al final
+  de la primera y taparía su éxito.
+- **Una señal durante el aviso no lo corta.** El éxito puede haber llegado ya, y un `/fail` con el mismo `run_id` no valdría.
+- **`--capath /dev/null`:** con solo `--cacert`, el curl de Debian acepta también los certificados del sistema.
+- El mínimo de bytes es obligatorio: un volcado de una base vacía está completo y se lee bien.
+- La conexión va en un archivo por trabajo. Descartado `PGPASSWORD`: las variables de un proceso se pueden leer en `/proc`.
+
+Límites conocidos:
+
+- Con `kill -9` o un corte de luz no hay `/fail`: avisa el plazo. Puede quedar un archivo oculto `.ID.partial.*`, que se borra a mano.
+- Que un volcado se lea entero no demuestra que se restaure bien. Eso solo lo dice una restauración de prueba.
+- El volcado de PostgreSQL no lleva los roles ni sus claves, que son del servidor y no de la base.
+- Si la carpeta es un punto de montaje y el disco no está montado, el volcado se guarda en el disco del sistema.
+- **Pendiente, borrar los volcados viejos:** el plan no lo incluye. Hasta entonces se acumulan y se borran a mano.
+- **Sin probar con los programas reales:** en el equipo de desarrollo no hay `pg_dump`, `pg_restore` ni `mariadb-dump`. Los tests
+  usan dobles, con bash, curl y gzip de verdad. El disco lleno se imita con un límite de tamaño de archivo.
 
 ### La clave de `vigia_owner`, fuera de Vigía
 
