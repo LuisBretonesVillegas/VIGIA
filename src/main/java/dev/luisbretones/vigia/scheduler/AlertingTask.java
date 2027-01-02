@@ -149,7 +149,8 @@ abstract class AlertingTask implements Runnable {
 
 	/**
 	 * Una recuperación sin guardar aún no cuenta, y lo visto mientras Vigía se para
-	 * tampoco. No crea ningún objeto, para que no pueda fallar.
+	 * tampoco. Con una caída o una recuperación a medias solo asigna campos: no
+	 * puede fallar antes de avisar.
 	 */
 	private void publishHealth() {
 		lastHealth = heldRecovery != null || Thread.currentThread().isInterrupted() ? Health.UNKNOWN : health();

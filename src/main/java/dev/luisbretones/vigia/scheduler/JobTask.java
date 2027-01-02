@@ -196,7 +196,9 @@ final class JobTask extends AlertingTask {
 
 	/**
 	 * Sin lectura no se sabe. Con una lectura a medias, caído sigue siendo caído,
-	 * pero no se puede decir que está bien.
+	 * pero no se puede decir que está bien. Tampoco si no ha terminado bien desde
+	 * que se vigila: nuevo, repuesto o con la base recién hecha, está en plazo sin
+	 * ninguna copia que lo demuestre.
 	 */
 	@Override
 	Health health() {
@@ -204,7 +206,8 @@ final class JobTask extends AlertingTask {
 			return Health.UNKNOWN;
 		}
 		Health known = Health.of(machine.status());
-		return known == Health.GOOD && !lastReadSucceeded ? Health.UNKNOWN : known;
+		boolean proven = lastReadSucceeded && lastReading.successWhileWatched();
+		return known == Health.GOOD && !proven ? Health.UNKNOWN : known;
 	}
 
 	@Override

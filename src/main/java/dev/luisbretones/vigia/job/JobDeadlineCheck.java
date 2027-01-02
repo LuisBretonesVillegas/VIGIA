@@ -44,7 +44,8 @@ public final class JobDeadlineCheck {
 			log.warn("Trabajo {}: {} éxito(s) con fecha futura descartado(s)", job.id(), discarded);
 		}
 		Optional<Instant> lastSuccess = runs.lastSuccess(job.id());
-		Instant base = lastSuccess.filter(last -> last.isAfter(since)).orElse(since);
+		boolean successWhileWatched = lastSuccess.filter(last -> last.isAfter(since)).isPresent();
+		Instant base = successWhileWatched ? lastSuccess.get() : since;
 		Instant deadline = job.schedule().deadlineAfter(base);
 		// si coinciden, manda el fallo
 		Optional<Instant> failure = lastFailure
@@ -59,7 +60,7 @@ public final class JobDeadlineCheck {
 		SizeReading size = null;
 		DataAccessException sizesError = null;
 		// un trabajo repuesto empieza de cero: ni se juzga ni se compara lo de antes
-		if (job.size() != null && sound && lastSuccess.filter(last -> last.isAfter(since)).isPresent()) {
+		if (job.size() != null && sound && successWhileWatched) {
 			Instant from = job.size().from().isAfter(since) ? job.size().from() : since;
 			try {
 				size = SizeReading.of(runs.sizes(job.id(), from, lastSuccess.get()), job.size());
@@ -81,6 +82,6 @@ public final class JobDeadlineCheck {
 			}
 		}
 		return new JobReading(new JobVerdict(overdue, deadline), lastSuccess, failure, size, sizesError, stuck,
-				startsError);
+				startsError, successWhileWatched);
 	}
 }

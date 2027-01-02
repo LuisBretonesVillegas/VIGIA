@@ -73,6 +73,7 @@ class MetricsTextTest extends JobRoundFixture {
 
 	@Test
 	void elTextoEnteroConTodoBien() {
+		successes.put("dump", clock.instant());
 		MetricsText metrics = metrics(List.of("web"), List.of("dump"));
 		pass();
 
@@ -91,6 +92,7 @@ class MetricsTextTest extends JobRoundFixture {
 						vigia_job_state{vigia_job="dump"} 1
 						# HELP vigia_job_last_success_timestamp_seconds Último éxito. Falta si no hay o no se sabe.
 						# TYPE vigia_job_last_success_timestamp_seconds gauge
+						vigia_job_last_success_timestamp_seconds{vigia_job="dump"} 1812586800
 						# HELP vigia_job_deadline_timestamp_seconds Plazo del trabajo. Falta si no se sabe.
 						# TYPE vigia_job_deadline_timestamp_seconds gauge
 						vigia_job_deadline_timestamp_seconds{vigia_job="dump"} 1812679200
@@ -150,6 +152,7 @@ class MetricsTextTest extends JobRoundFixture {
 
 	@Test
 	void unTrabajoQueNoSePuedeLeerNoTieneEstadoNiPlazo() {
+		successes.put("fotos", clock.instant());
 		MetricsText metrics = metrics(List.of("web"), List.of("dump", "fotos"));
 		pass();
 		reads.put("dump", () -> {
@@ -160,6 +163,15 @@ class MetricsTextTest extends JobRoundFixture {
 		assertThat(samples(metrics))
 				.contains("vigia_job_state{vigia_job=\"dump\"} -1", "vigia_job_state{vigia_job=\"fotos\"} 1")
 				.filteredOn(line -> line.contains("deadline")).singleElement().asString().contains("fotos");
+	}
+
+	@Test
+	void unTrabajoQueNuncaHaTerminadoBienNoSeSabe() {
+		MetricsText metrics = metrics(List.of("web"), List.of("dump"));
+		pass();
+
+		assertThat(samples(metrics)).contains("vigia_job_state{vigia_job=\"dump\"} -1")
+				.anyMatch(line -> line.startsWith("vigia_job_deadline_timestamp_seconds{vigia_job=\"dump\"}"));
 	}
 
 	@Test

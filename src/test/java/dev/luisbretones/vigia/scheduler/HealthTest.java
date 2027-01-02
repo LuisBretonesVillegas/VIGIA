@@ -129,6 +129,8 @@ class HealthTest {
 	private List<Long> sizes = List.of(100L, 100L, 100L, 100L, 100L, 100L);
 	private DataAccessException sizesError;
 	private DataAccessException startsError;
+	private Instant success = NOW;
+	private Instant since = NOW.minus(Duration.ofDays(30));
 
 	private void job() {
 		RunStore runs = new RunStore() {
@@ -139,7 +141,7 @@ class HealthTest {
 
 			@Override
 			public Optional<Instant> lastSuccess(String jobId) {
-				return Optional.of(NOW);
+				return Optional.of(success);
 			}
 
 			@Override
@@ -176,7 +178,7 @@ class HealthTest {
 		JobWatchStore watches = new JobWatchStore() {
 			@Override
 			public Instant watchedSince(String jobId, Instant now) {
-				return NOW.minus(Duration.ofDays(30));
+				return since;
 			}
 
 			@Override
@@ -206,6 +208,17 @@ class HealthTest {
 		task.run();
 
 		assertThat(health()).isEqualTo(Health.GOOD);
+	}
+
+	@Test
+	void unTrabajoRepuestoNoEstaBienPorUnaCopiaDeAntes() {
+		// de hace diez minutos y aún en plazo, pero después pudo fallar
+		success = NOW.minus(Duration.ofMinutes(10));
+		since = NOW.minus(Duration.ofMinutes(1));
+		job();
+		task.run();
+
+		assertThat(health()).isEqualTo(Health.UNKNOWN);
 	}
 
 	@Test

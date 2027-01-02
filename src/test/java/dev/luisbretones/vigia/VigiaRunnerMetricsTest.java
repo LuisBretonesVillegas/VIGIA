@@ -26,10 +26,9 @@ import static dev.luisbretones.vigia.support.ApiClient.request;
 import static dev.luisbretones.vigia.support.ApiClient.sha256;
 import static dev.luisbretones.vigia.support.ApiClient.status;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.awaitility.Awaitility.await;
 
-/** Las métricas se encienden con su hash, y un valor malo impide arrancar. */
+/** Las métricas se encienden con su hash, y un valor malo las apaga. */
 @Timeout(60)
 @ExtendWith(OutputCaptureExtension.class)
 class VigiaRunnerMetricsTest {
@@ -88,8 +87,9 @@ class VigiaRunnerMetricsTest {
 	void conSuHashSeVeElEstadoDeVerdad() throws IOException {
 		run(withApi().withProperty("vigia.metrics.token_sha256", sha256(TOKEN)));
 
-		await().untilAsserted(() -> assertThat(get()).contains("vigia_job_state{vigia_job=\"dump\"} 1",
-				"vigia_database_state 1", "vigia_task_seconds_since_good_pass{vigia_task=\"informe semanal\"}"));
+		await().untilAsserted(() -> assertThat(get()).contains("vigia_job_state{vigia_job=\"dump\"} -1",
+				"vigia_job_deadline_timestamp_seconds{vigia_job=\"dump\"}", "vigia_database_state 1",
+				"vigia_task_seconds_since_good_pass{vigia_task=\"informe semanal\"}"));
 	}
 
 	@ParameterizedTest
@@ -101,27 +101,23 @@ class VigiaRunnerMetricsTest {
 	}
 
 	@Test
-	void sinApiNoArranca() {
-		assertThat(catchThrowable(
-				() -> run(new MockEnvironment().withProperty("vigia.metrics.token_sha256", sha256(TOKEN)))))
-				.hasMessageContaining("vigia.metrics.token_sha256").hasMessageContaining("vigia.api.address");
+	void sinApiSeApaganYSeSigueVigilando(CapturedOutput output) throws IOException {
+		run(new MockEnvironment().withProperty("vigia.metrics.token_sha256", sha256(TOKEN)));
+
+		assertThat(output.getAll()).containsPattern("ERROR.*métricas apagadas.*vigia.metrics.token_sha256")
+				.contains("vigia.api.address").contains("Vigía en marcha");
 	}
 
-	@Test
-	void elMismoTokenQueUnTrabajoNoArranca() {
-		assertThat(catchThrowable(() -> run(withApi().withProperty("vigia.metrics.token_sha256", sha256(JOB_TOKEN)))))
-				.hasMessageContaining("vigia.metrics.token_sha256").hasMessageNotContaining(sha256(JOB_TOKEN));
-	}
-
+	/** Son un añadido: nada suyo puede dejar sin vigilar. */
 	@ParameterizedTest
-	@ValueSource(strings = {"clave-secreta", "clave-secreta${abc}", "C3c3clave-secreta"})
-	void unValorMaloNoArrancaNiSeEnsena(String value, CapturedOutput output) {
-		Throwable error = catchThrowable(() -> run(withApi().withProperty("vigia.metrics.token_sha256", value)));
+	@ValueSource(strings = {"clave-secreta", "clave-secreta${abc}", "C3c3clave-secreta", "el de un trabajo"})
+	void unValorMaloLasApagaYNoSeEnsena(String value, CapturedOutput output) throws IOException {
+		String hash = value.equals("el de un trabajo") ? sha256(JOB_TOKEN) : value;
+		run(withApi().withProperty("vigia.metrics.token_sha256", hash));
 
-		assertThat(error).hasMessageContaining("vigia.metrics.token_sha256");
-		for (Throwable cause = error; cause != null; cause = cause.getCause()) {
-			assertThat(cause.toString()).doesNotContain("clave-secreta");
-		}
-		assertThat(output.getAll()).doesNotContain("clave-secreta");
+		assertThat(status(get())).isEqualTo(404);
+		assertThat(status(client.raw(request("GET", "/metrics", bearer(JOB_TOKEN), "")))).isEqualTo(404);
+		assertThat(output.getAll()).containsPattern("ERROR.*métricas apagadas.*vigia.metrics.token_sha256")
+				.contains("Vigía en marcha").doesNotContain(hash);
 	}
 }

@@ -3,11 +3,14 @@ package dev.luisbretones.vigia;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 
 import javax.sql.DataSource;
 
@@ -23,6 +26,8 @@ import org.springframework.stereotype.Component;
 import dev.luisbretones.vigia.alert.AlertNotifier;
 import dev.luisbretones.vigia.alert.LogNotifier;
 import dev.luisbretones.vigia.alert.TelegramNotifier;
+import dev.luisbretones.vigia.alertmanager.AlertmanagerClient;
+import dev.luisbretones.vigia.alertmanager.Mirror;
 import dev.luisbretones.vigia.api.ApiSettings;
 import dev.luisbretones.vigia.api.CheckinServer;
 import dev.luisbretones.vigia.api.MetricsEndpoint;
@@ -48,6 +53,7 @@ import dev.luisbretones.vigia.scheduler.CheckScheduler;
 import dev.luisbretones.vigia.scheduler.HeartbeatTask;
 import dev.luisbretones.vigia.scheduler.JobScheduler;
 import dev.luisbretones.vigia.scheduler.MetricsText;
+import dev.luisbretones.vigia.scheduler.MirrorTask;
 import dev.luisbretones.vigia.startup.DatabaseWaiter;
 import dev.luisbretones.vigia.state.SavedState;
 import dev.luisbretones.vigia.state.StateStore;
@@ -66,6 +72,7 @@ class VigiaRunner implements ApplicationRunner, DisposableBean {
 	private JobScheduler jobScheduler;
 	private CheckinServer server;
 	private ScheduledExecutorService heartbeats;
+	private ScheduledExecutorService mirrors;
 	private boolean stopped;
 
 	VigiaRunner(Environment environment, Flyway flyway, DataSource dataSource) {
@@ -89,7 +96,7 @@ class VigiaRunner implements ApplicationRunner, DisposableBean {
 			throw new IllegalStateException("la sección 'jobs' necesita la API para que los trabajos puedan avisar:"
 					+ " falta vigia.api.address, vigia.api.cert y vigia.api.key");
 		}
-		TokenHash metricsToken = metricsToken(api, config.tokens());
+		TokenHash metricsToken = addOn("métricas apagadas", () -> metricsToken(api, config.tokens()));
 		List<CheckDefinition> definitions = config.checks();
 		// lo que esperar a la base no arregla debe fallar antes de esperarla
 		definitions.forEach(CheckFactory::create);
@@ -98,6 +105,8 @@ class VigiaRunner implements ApplicationRunner, DisposableBean {
 		List<String> names = definitions.stream().map(CheckDefinition::name).toList();
 		AlertNotifier notifier = buildNotifier();
 		Runnable beat = HeartbeatClient.from(secretSetting("VIGIA_HEARTBEAT_URL")).orElse(null);
+		Mirror mirror = addOn("espejo de Alertmanager apagado",
+				() -> AlertmanagerClient.from(this::secretSetting).orElse(null));
 		StateStore store = new JdbcStateStore(dataSource);
 		JdbcWatchStore watchStore = new JdbcWatchStore(dataSource);
 		JobStateStore jobStateStore = new JdbcJobStateStore(dataSource);
@@ -116,9 +125,25 @@ class VigiaRunner implements ApplicationRunner, DisposableBean {
 			savedJobs.putAll(jobStateStore.loadAll());
 		});
 		startScheduler(notifier, store, config, saved, watchStore, jobStateStore, savedJobs, clock, api, metricsToken,
-				beat);
+				beat, mirror);
 		log.info("Vigía en marcha: {} checks y {} trabajos cargados desde {}", definitions.size(), jobIds.size(),
 				configPath);
+	}
+
+	/**
+	 * Lo que no es vigilar ni avisar, mal configurado, se apaga. Impedir el
+	 * arranque dejaría todo sin vigilar: por ejemplo, si se borra la CA del espejo.
+	 */
+	private static <T> T addOn(String off, Supplier<T> settings) {
+		try {
+			return settings.get();
+		} catch (IllegalStateException e) {
+			// estos mensajes son nuestros y no llevan ningún valor
+			log.error("{}: {}", off, e.getMessage());
+		} catch (RuntimeException e) {
+			log.error("{}: {}", off, e.getClass().getSimpleName());
+		}
+		return null;
 	}
 
 	/** Null si las métricas están apagadas. */
@@ -183,7 +208,8 @@ class VigiaRunner implements ApplicationRunner, DisposableBean {
 
 	private synchronized void startScheduler(AlertNotifier notifier, StateStore store, VigiaConfig config,
 			Map<String, SavedState> saved, JdbcWatchStore watchStore, JobStateStore jobStateStore,
-			Map<String, JobState> savedJobs, Clock clock, ApiSettings api, TokenHash metricsToken, Runnable beat) {
+			Map<String, JobState> savedJobs, Clock clock, ApiSettings api, TokenHash metricsToken, Runnable beat,
+			Mirror mirror) {
 		// destroy() llega desde otro hilo, quizá mientras se esperaba a la base
 		if (stopped) {
 			throw new IllegalStateException("Vigía se ha parado antes de empezar a vigilar");
@@ -211,6 +237,21 @@ class VigiaRunner implements ApplicationRunner, DisposableBean {
 			heartbeats = Executors.newSingleThreadScheduledExecutor();
 			heartbeats.scheduleWithFixedDelay(new HeartbeatTask(scheduler, jobScheduler, beat), 0, 1, TimeUnit.MINUTES);
 		}
+		if (mirror != null) {
+			// también en su propio hilo: colgado, no frena nada
+			mirrors = Executors.newSingleThreadScheduledExecutor();
+			MirrorTask task = new MirrorTask(scheduler, jobScheduler,
+					retired(saved.keySet(), config.checks().stream().map(CheckDefinition::name).toList()),
+					retired(savedJobs.keySet(), config.jobs().stream().map(JobDefinition::id).toList()), mirror, clock);
+			mirrors.scheduleWithFixedDelay(task, 0, 1, TimeUnit.MINUTES);
+		}
+	}
+
+	/** Lo que la base recuerda y ya no está en el YAML. */
+	private static Set<String> retired(Set<String> saved, List<String> declared) {
+		Set<String> retired = new HashSet<>(saved);
+		declared.forEach(retired::remove);
+		return retired;
 	}
 
 	@Override
@@ -218,6 +259,9 @@ class VigiaRunner implements ApplicationRunner, DisposableBean {
 		stopped = true;
 		if (heartbeats != null) {
 			heartbeats.shutdownNow();
+		}
+		if (mirrors != null) {
+			mirrors.shutdownNow();
 		}
 		// primero: un aviso que esté entrando termina de guardarse
 		if (server != null) {

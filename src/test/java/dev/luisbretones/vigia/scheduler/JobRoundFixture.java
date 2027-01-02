@@ -38,6 +38,8 @@ abstract class JobRoundFixture {
 	final Map<String, Runnable> reads = new ConcurrentHashMap<>();
 	/** Los que están vencidos. */
 	final Map<String, Boolean> overdue = new ConcurrentHashMap<>();
+	/** El último éxito de los que no están vencidos, si lo hay. */
+	final Map<String, Instant> successes = new ConcurrentHashMap<>();
 	final Map<String, Integer> readCount = new ConcurrentHashMap<>();
 	final Map<String, JobState> rows = new ConcurrentHashMap<>();
 
@@ -65,7 +67,9 @@ abstract class JobRoundFixture {
 				readCount.merge(jobId, 1, Integer::sum);
 				reads.getOrDefault(jobId, () -> {
 				}).run();
-				return Optional.empty();
+				return overdue.getOrDefault(jobId, false)
+						? Optional.empty()
+						: Optional.ofNullable(successes.get(jobId));
 			}
 
 			@Override
@@ -86,7 +90,7 @@ abstract class JobRoundFixture {
 		JobWatchStore watches = new JobWatchStore() {
 			@Override
 			public Instant watchedSince(String jobId, Instant now) {
-				return overdue.getOrDefault(jobId, false) ? LONG_AGO : now;
+				return overdue.getOrDefault(jobId, false) || successes.containsKey(jobId) ? LONG_AGO : now;
 			}
 
 			@Override
