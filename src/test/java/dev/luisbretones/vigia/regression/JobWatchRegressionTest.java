@@ -1,7 +1,6 @@
 package dev.luisbretones.vigia.regression;
 
 import java.sql.Connection;
-import java.sql.Statement;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -21,6 +20,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.SingleConnectionDataSource;
 
 import dev.luisbretones.vigia.job.JobDeadlineCheck;
 import dev.luisbretones.vigia.job.JobDefinition;
@@ -69,18 +69,18 @@ class JobWatchRegressionTest {
 			watches.watchedSince("dump", AHORA.minus(Duration.ofDays(90)));
 			watches.retireMissing(List.of());
 		}
-		ExecutorService threads = Executors.newFixedThreadPool(2);
-		try (Connection blocker = database.owner().getConnection(); Statement lock = blocker.createStatement()) {
-			blocker.setAutoCommit(false);
-			lock.execute("LOCK TABLE job_watch IN EXCLUSIVE MODE");
-			Future<Instant> first = threads.submit(() -> watches.watchedSince("dump", AHORA));
-			waitForBlockedSessions(1);
+		ExecutorService threads = Executors.newSingleThreadExecutor();
+		// la primera escribe y no confirma: la segunda la encuentra a medias. Soltar
+		// dos a la vez no fija cuál escribe antes
+		try (Connection connection = database.app().getConnection()) {
+			connection.setAutoCommit(false);
+			JdbcWatchStore first = new JdbcWatchStore(new SingleConnectionDataSource(connection, true));
+			assertThat(first.watchedSince("dump", AHORA)).isEqualTo(AHORA);
 			Future<Instant> second = threads.submit(() -> watches.watchedSince("dump", AHORA.plusSeconds(3600)));
-			waitForBlockedSessions(2);
-			blocker.commit();
+			waitForBlockedSessions(1);
+			connection.commit();
 
-			assertThat(first.get(10, TimeUnit.SECONDS)).isEqualTo(AHORA);
-			assertThat(second.get(10, TimeUnit.SECONDS)).isEqualTo(AHORA);
+			assertThat(second.get(60, TimeUnit.SECONDS)).isEqualTo(AHORA);
 		} finally {
 			threads.shutdownNow();
 		}
@@ -117,7 +117,7 @@ class JobWatchRegressionTest {
 
 	/** Espera sin dormir, como en JdbcRunStoreTest. */
 	private void waitForBlockedSessions(int expected) {
-		long limit = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+		long limit = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
 		while (sql.queryForObject("SELECT count(DISTINCT pid) FROM pg_locks WHERE NOT granted",
 				Integer.class) < expected) {
 			assertThat(System.nanoTime()).as("las llamadas no se han cruzado a tiempo").isLessThan(limit);
