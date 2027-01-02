@@ -666,10 +666,15 @@ No se divide más. Cada commit lleva los tests primero, la suite completa y `seg
 | Ejecución atascada | 1. V9, `max_runtime` y motor. 2. Ruta `/start` | Hecho |
 | Parte común | 3. Separar `vigia-job.sh` sin cambiar los volcados | Hecho |
 | vzdump | 4. Hook y emisor | Hecho |
-| rsync y cierre | 5. Script de rsync. 6. Guía y cierre | Pendiente |
+| rsync y cierre | 5. Script de rsync. 6. Guía y cierre | Hecho |
 
 `rompedor` da **una sola vuelta en toda la entrega, al final del commit 5**, centrada en el hook, el emisor y rsync con borrado. Da otra solo
 si encuentra algo grave. Al segundo fallo grave en el mismo sitio, se simplifica.
+
+**La 2.2 queda cerrada en el código el 2027-01-02**, no en la realidad. El plazo vencido simulado lo prueban los tests con un reloj falso. Queda para Luis:
+
+- **El plazo vencido real** (paso U de la guía) y todo lo de "Lo que no se puede probar aquí".
+- Revisar las decisiones de esta sección, contestar si alguna copia usa rsync por SSH y hacer el cambio propuesto en `CLAUDE.md`.
 
 ### Fuentes
 
@@ -760,8 +765,7 @@ El `start` de rsync sale en segundo plano y sin heredar el cerrojo, para no retr
 - El hook se pone **en el trabajo, nunca en `/etc/vzdump.conf`**: ahí, una copia manual de una sola máquina lo usaría también.
 - En un clúster, cada nodo necesita su propio `id`.
 - El emisor escribe lo que pasa en el registro del sistema: `journalctl -t vigia-vzdump`.
-- **Para la guía (commit 6), sin probar:** el hook se pone con `pvesh set /cluster/backup/TRABAJO --script /usr/local/sbin/vigia-hook-ID`. Solo puede
-  `root@pam` (`API2/Backup.pm`, 43). Hacen falta `curl`, `setsid`, `timeout` y `logger` en el nodo, y `/root/.vigia` como en la 2.1.
+- El hook se pone con `pvesh` (paso O de la guía). Solo puede `root@pam` (`API2/Backup.pm`, 43). Hacen falta `curl`, `setsid`, `timeout` y `logger` en el nodo, y `/root/.vigia` como en la 2.1.
 
 Límites conocidos: si se corta la luz o se mata vzdump con `kill -9`, avisan `max_runtime` o el plazo. Un hook bloqueado en el
 núcleo (disco del sistema colgado) no lo corta ni KILL: ahí no hay tope. Que vzdump diga que acabó bien no
@@ -827,17 +831,140 @@ Límites conocidos:
 
 ### Lo que no se puede probar aquí
 
-No hay Proxmox ni rsync en el equipo de desarrollo: los tests usan dobles. Orden para Luis, con la 2.1 instalada y sus pasos G a I hechos:
+No hay Proxmox ni rsync en el equipo de desarrollo: los tests usan dobles, escritos a partir de las fuentes de arriba. Sin probar, y con qué paso de la
+guía se prueba:
 
-1. Migrar a V9 e instalar el jar **antes** que los scripts.
-2. `pveversion`, y comparar `run_hook_script`, las fases y el orden de `new()` y `getlock` de su Proxmox con lo de arriba.
-3. Hook en un trabajo de prueba con una máquina pequeña: silencio, o 🟢 si estaba caído.
-4. Lo mismo con Vigía parada: la copia termina bien y tarda lo mismo.
-5. Dos máquinas, una que falle: un 🔴. Después, parar la tarea a mitad: otro fallo.
-6. Lanzar una copia manual mientras corre la de prueba: cada una cuenta lo suyo.
-7. Ponerlo en el trabajo real y mirar la noche siguiente.
-8. rsync con carpetas de prueba: copia, marca ausente, origen vacío y exceso de borrados. Luego los datos reales, primero sin borrar.
-9. **Plazo vencido real:** saltarse una ejecución y ver un solo 🔴. Hasta entonces, la 2.2 queda cerrada solo en el código.
+| Qué | Paso |
+|---|---|
+| Migrar a la V9 la base real, e instalar el jar antes que los scripts | K |
+| Que el vzdump de Luis llama al hook como el que se leyó, y que `pvesh` lo pone y lo quita | M y O |
+| Que la copia tarda lo mismo con Vigía parada, y que una copia manual no se mezcla | O |
+| Las líneas `*deleting` del ensayo, de las que depende el recuento, y que `--existing --ignore-existing` solo borra | Q, "Ensayo de rsync" |
+| El 25 de `--max-delete`, y que rsync acepta las carpetas abiertas (`/proc/PID/fd`) | Q |
+| El 24 con archivos que desaparecen de verdad, y el disco lleno | Sin paso: depende del momento. En los dos casos el script avisa |
+| Un destino por NFS o SMB: dueños, permisos y fechas pueden dar 23 | R |
+| **Un plazo vencido real.** Hasta entonces, la 2.2 queda cerrada solo en el código | U |
+
+### Conectar las copias de Proxmox y rsync
+
+Con la 2.1 instalada y los pasos A a I de "Conectar los trabajos" hechos. Un trabajo cada vez, y cada paso se comprueba antes del
+siguiente. Todo como root. **Nada de esto se ha probado con Proxmox ni con rsync de verdad**: por eso se empieza siempre con algo de prueba.
+
+**K. Actualizar Vigía, antes que los scripts.** Los pasos 2 a 8 de "Antes de instalar" con el jar nuevo, que incluyen migrar a la V9. Los scripts
+usan `/start`, que la versión anterior no conoce. Comprobar: "Vigía en marcha" y los mismos checks y trabajos que antes.
+
+**L. Token y trabajo.** Pasos C (3 y 5), D y E en el equipo de la copia: el nodo de Proxmox, o el que ejecuta rsync. Cada trabajo y cada nodo del clúster
+llevan su propio `id`. En el YAML:
+
+- `schedule`: la hora de Madrid a la que empieza. En Proxmox, la del trabajo, cada día que se ejecuta: `0 2 * * 6` si solo es el sábado.
+- `grace`: la copia más larga, más 15 minutos, más lo que pueda esperar a que termine otra copia del nodo.
+- `max_runtime`, opcional: la copia más larga más 15 minutos, y menos que el tiempo entre dos copias.
+
+Comprobar con la orden del paso E: 400.
+
+#### Proxmox
+
+**M. Comparar la versión.** `pveversion`, y mirar que su código es como el que se leyó:
+
+```bash
+command -v curl setsid timeout logger flock
+grep -n -A25 'sub run_hook_script' /usr/share/perl5/PVE/VZDump.pm
+grep -n "run_hook_script(\|getlock" /usr/share/perl5/PVE/VZDump.pm /usr/share/perl5/PVE/API2/VZDump.pm
+```
+
+La primera tiene que dar cinco rutas. En la segunda, el hook recibe la fase, y el modo y el VMID. En la tercera están las fases de "qué hace Proxmox", y `getlock` va
+entre `new` y `exec_backup`. Si algo no coincide, parar aquí.
+
+**N. Instalar los scripts y el hook**, sin ponerlo aún en ningún trabajo:
+
+```bash
+install -o root -g root -m 755 vigia-vzdump.sh /usr/local/sbin/
+install -o root -g root -m 644 vigia-job.sh /usr/local/sbin/
+install -o root -g root -m 755 vigia-vzdump-hook.example /usr/local/sbin/vigia-hook-ID
+nano /usr/local/sbin/vigia-hook-ID        # id, y min_guests: el número exacto de máquinas del trabajo
+/usr/local/sbin/vigia-hook-ID job-init; echo $?
+```
+
+Tiene que dar 0 y no escribir nada.
+
+**O. Un trabajo de prueba**, creado en la web con una máquina pequeña y a una hora dentro de unos minutos. Con `min_guests=1` en su hook y su
+propio `id`:
+
+```bash
+pvesh get /cluster/backup                                       # el id del trabajo de Proxmox
+pvesh set /cluster/backup/TRABAJO --script /usr/local/sbin/vigia-hook-ID
+pvesh get /cluster/backup/TRABAJO                               # tiene que salir script
+```
+
+Esperar a su hora, sin usar "Ejecutar ahora": no se sabe si pasa el hook. Después de cada copia, mirar la tarea en Proxmox y `journalctl -t vigia-vzdump`:
+
+| Qué se hace | Tiene que pasar |
+|---|---|
+| La copia normal | La tarea acaba bien, `journalctl` no dice nada y en Vigía, silencio (🟢 si estaba caído) |
+| Con Vigía parada (`systemctl stop vigia`) | La copia acaba bien y **tarda lo mismo**. El aviso se reintenta 10 minutos |
+| `min_guests=2` en el hook, con una sola máquina | La copia acaba bien y sale **un** 🔴. Dejarlo después en 1 |
+| Parar la tarea a mitad desde la web | Sale 🔴 si no lo estaba ya |
+| Dos máquinas de prueba, y una que falle | 🔴, aunque la otra esté bien. Con la que falle bloqueada: `qm set VMID --lock backup`, y al acabar `qm unlock VMID` |
+| Una copia manual de otra máquina mientras corre la de prueba | Cada una cuenta lo suyo: ningún 🔴 |
+
+Después de cada 🔴, una copia normal para ver su 🟢.
+
+**P. El trabajo real**, con otro `id`, otro hook y su número exacto de máquinas. Al día siguiente, la tarea bien y ningún 🔴. Quien añada o quite una
+máquina del trabajo cambia también `min_guests`.
+
+**Para quitarlo, en este orden:** `pvesh set /cluster/backup/TRABAJO --delete script`, comprobar que ya no sale, y solo entonces borrar el hook. Al revés,
+Proxmox deja de hacer esa copia.
+
+#### rsync
+
+**Q. Instalar y probar con carpetas de prueba.** `command -v rsync curl flock` tiene que dar tres rutas, y `rsync --version`, 3.1 o más.
+
+```bash
+install -o root -g root -m 755 vigia-rsync.sh /usr/local/sbin/
+install -o root -g root -m 644 vigia-job.sh /usr/local/sbin/
+mkdir -p "/root/prueba/mis datos" /root/prueba/copia && cd /root/prueba
+echo uno > "mis datos/uno"; echo dos > "mis datos/dos"
+echo $id > "mis datos/.vigia-origen"; echo $id > copia/.vigia-destino
+probar() { vigia-rsync.sh $id "/root/prueba/mis datos" /root/prueba/copia "$@"; echo "código $?"; ls -A copia; }
+```
+
+En este orden. El código y el contenido de `copia` salen por pantalla:
+
+| Qué | Orden | Tiene que dar |
+|---|---|---|
+| Copia normal | `probar` | 0, con `uno` y `dos`, y sin `.vigia-origen` |
+| Sin máximo no borra | `rm "mis datos/dos"; probar` | 0, y `dos` sigue en `copia` |
+| Ensayo de rsync | `rsync -a -n -i --delete --existing --ignore-existing --exclude=/.vigia-origen --exclude=/.vigia-destino "mis datos/" copia/` | `*deleting   dos`, y `dos` sigue ahí |
+| Demasiados borrados | `touch copia/tres; probar 1` | 1, "se borrarían 2 archivos y el máximo es 1", y siguen los dos. 🔴 |
+| Borrado permitido | `probar 2` | 0, y solo quedan `uno` y la marca. 🟢 |
+| Sin marca | `mv "mis datos/.vigia-origen" /root/prueba/marca; probar 9` | 1, y `uno` sigue. Devolver la marca |
+| Origen vacío | `mv "mis datos/uno" /root/prueba/; probar 9` | 1, "el origen está vacío", y `uno` sigue en `copia`. Devolverlo |
+| Rutas al revés | `vigia-rsync.sh $id /root/prueba/copia "/root/prueba/mis datos"; echo $?` | 1, y nada cambia |
+| El tope de rsync | `touch copia/a copia/b; rsync -a --delete --max-delete=1 --exclude='/.vigia-*' "mis datos/" copia/; echo $?` | 25, y queda uno de los dos |
+| Desmontar a mitad | Con un disco de prueba como origen y varios GB, `umount` mientras copia | "target is busy" |
+
+Al acabar, `probar 9` para ver el 🟢, y borrar `/root/prueba`.
+
+**R. La copia real, primero sin borrar.** Con el disco montado y mirando que es él (`findmnt -T /ruta`), crear las dos marcas **a mano**, una sola vez:
+
+```bash
+echo $id > /ruta/origen/.vigia-origen
+echo $id > /ruta/destino/.vigia-destino
+vigia-rsync.sh $id /ruta/origen /ruta/destino; echo $?
+```
+
+Tiene que dar 0. Comprobar las marcas desmontando el destino, si se puede: la misma orden da 1 y no escribe nada en la carpeta vacía.
+No sirve para copiar `/root` (se llevaría los tokens) ni con otro disco montado dentro del origen o del destino: un trabajo por disco. **Nunca crear una marca porque el script diga que falta:** primero, averiguar por qué no está.
+
+**S. Permitir borrados, solo si hace falta.** El máximo, algo más que lo que se borra un día normal. Antes, ver la lista con la orden "Ensayo de rsync" de la
+tabla y las rutas reales. Cuando un día se borre más a propósito, sale 🔴: se revisa la lista y se lanza una vez a mano con un máximo mayor.
+
+**T. Programarlo** como en el paso J, entrecomillando las rutas con espacios.
+
+#### Para cerrar la 2.2 de verdad
+
+**U. Un plazo vencido real.** Quitar del cron una sola ejecución del trabajo de prueba y esperar a su hora más `grace`. Tiene que salir **un** 🔴 "no ha llegado el aviso de que
+terminó bien", y ninguno más al reiniciar Vigía. Al volver a ejecutarlo, un 🟢.
 
 ### Cambio propuesto en `CLAUDE.md`, para que lo haga Luis
 
