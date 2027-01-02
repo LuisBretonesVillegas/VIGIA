@@ -137,6 +137,16 @@ public final class JdbcRunStore implements RunStore {
 		return OffsetDateTime.ofInstant(instant.truncatedTo(ChronoUnit.MICROS), ZoneOffset.UTC);
 	}
 
+	@Override
+	public List<Long> sizes(String jobId, Instant from, Instant until) {
+		return jdbc.query("""
+				SELECT bytes FROM job_run r
+				WHERE job_id = ? AND outcome = 'SUCCESS' AND received_at >= ? AND received_at <= ? AND NOT EXISTS (
+					SELECT 1 FROM job_run_discarded d WHERE d.job_id = r.job_id AND d.run_id = r.run_id)
+				ORDER BY received_at, run_id
+				""", (row, n) -> row.getObject(1, Long.class), jobId, micros(from), micros(until));
+	}
+
 	private Optional<Instant> last(String jobId, RunOutcome outcome) {
 		OffsetDateTime last = jdbc.queryForObject("""
 				SELECT max(received_at) FROM job_run r

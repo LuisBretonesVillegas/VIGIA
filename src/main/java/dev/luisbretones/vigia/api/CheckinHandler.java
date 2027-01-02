@@ -138,6 +138,7 @@ final class CheckinHandler implements HttpHandler {
 				() -> switch (receiver.receive(jobId, body.runId(), outcome, body.finishedAt(), body.bytes())) {
 					case NEW, REPEATED_SAME -> 204;
 					case REPEATED_DIFFERENT -> 409;
+					case SIZE_MISSING -> 422;
 				});
 	}
 

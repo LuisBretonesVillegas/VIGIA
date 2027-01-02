@@ -18,6 +18,7 @@ import dev.luisbretones.vigia.job.JobReading;
 import dev.luisbretones.vigia.job.JobState;
 import dev.luisbretones.vigia.job.JobStateStore;
 import dev.luisbretones.vigia.job.RunOutcome;
+import dev.luisbretones.vigia.job.SizeReading;
 import dev.luisbretones.vigia.persistence.DatabaseErrors;
 import dev.luisbretones.vigia.state.AlertEvent;
 import dev.luisbretones.vigia.state.ServiceStateMachine;
@@ -93,7 +94,7 @@ final class JobTask extends AlertingTask {
 		JobReading reading;
 		try {
 			reading = check.read(job);
-			lastReadSucceeded = reading.startsError() == null;
+			lastReadSucceeded = reading.startsError() == null && reading.sizesError() == null;
 		} catch (DataAccessException e) {
 			// sin respuesta de la base no hay veredicto: nada cambia
 			logSafely(
@@ -110,6 +111,10 @@ final class JobTask extends AlertingTask {
 			logSafely(() -> log.error("no se sabe si el trabajo '{}' está atascado: {}", job.id(),
 					DatabaseErrors.describe(reading.startsError())));
 		}
+		if (reading.sizesError() != null) {
+			logSafely(() -> log.error("no se sabe si la copia del trabajo '{}' es demasiado pequeña: {}", job.id(),
+					DatabaseErrors.describe(reading.sizesError())));
+		}
 		Instant success = reading.lastSuccess().orElse(null);
 		if (machine.status() == ServiceStatus.DOWN) {
 			forgetDiscardedSuccess(success);
@@ -119,13 +124,19 @@ final class JobTask extends AlertingTask {
 		Instant failure = reading.failure().orElse(null);
 		boolean overdue = reading.verdict().overdue();
 		Instant stuck = reading.stuckSince().orElse(null);
-		// un solo estado: fallo, plazo vencido y atasco son el mismo incidente
-		if (failure != null || overdue || stuck != null) {
+		SizeReading size = reading.size();
+		boolean tooSmall = size != null && size.tooSmall();
+		// un solo estado: fallo, plazo vencido, tamaño y atasco son el mismo incidente
+		if (failure != null || overdue || tooSmall || stuck != null) {
 			String reason;
 			if (failure != null) {
 				reason = "ha avisado de que falló (" + MADRID_TIME.format(failure) + ")";
 			} else if (overdue) {
 				reason = "no ha llegado el aviso de que terminó bien. Plazo: " + deadline;
+			} else if (tooSmall) {
+				reason = "la última copia ocupa demasiado poco. Recibido: " + AlertText.size(size.bytes())
+						+ ". Referencia: " + AlertText.size(size.reference()) + ". Mínimo aceptado: "
+						+ AlertText.size(size.minimum()) + ". Si el cambio es bueno, pon size_since en el YAML.";
 			} else {
 				reason = "ha empezado y no ha terminado a tiempo. Empezó: " + MADRID_TIME.format(stuck) + ". Límite: "
 						+ MADRID_TIME.format(stuck.plus(job.maxRuntime()));
@@ -135,8 +146,9 @@ final class JobTask extends AlertingTask {
 				changePending(alertIfDown);
 				successAtFall = success;
 			}
-		} else if (machine.status() == ServiceStatus.UP || isNewSuccess(success)) {
-			// estar en plazo no basta: un caído necesita además un éxito nuevo
+		} else if (reading.sizesError() == null && (machine.status() == ServiceStatus.UP || isNewSuccess(success))) {
+			// estar en plazo no basta: un caído necesita además un éxito nuevo. Sin
+			// saber su tamaño, ese éxito puede no ser bueno
 			String recovery = AlertText.singleLine("🟢 " + job.id() + " se ha recuperado. Próximo plazo: " + deadline);
 			if (machine.onResult(true) == AlertEvent.RECOVERED) {
 				holdRecovery(recovery);
@@ -144,7 +156,10 @@ final class JobTask extends AlertingTask {
 			}
 		}
 		logSafely(() -> log.info("trabajo '{}' -> {} (plazo {})", job.id(),
-				failure != null ? "FALLO" : overdue ? "VENCIDO" : stuck != null ? "ATASCADO" : "en plazo", deadline));
+				failure != null
+						? "FALLO"
+						: overdue ? "VENCIDO" : tooSmall ? "PEQUEÑA" : stuck != null ? "ATASCADO" : "en plazo",
+				deadline));
 
 		saveAndSend();
 	}

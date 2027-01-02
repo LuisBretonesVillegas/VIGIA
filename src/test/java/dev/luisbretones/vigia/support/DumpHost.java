@@ -29,6 +29,7 @@ public final class DumpHost {
 			for a; do case $a in --file=*) salida=${a#--file=};; esac; done
 			case $MODO in
 			vacio) : > "$salida";;
+			grande) { printf PGDMP; head -c 2000 /dev/urandom; printf FIN; } > "$salida";;
 			cortado) printf 'PGDMP datos a med' > "$salida";;
 			falla) printf 'PGDMP datos FIN' > "$salida"; exit 1;;
 			lleno) { printf PGDMP; head -c 200000 /dev/urandom; printf FIN; } > "$salida" || exit 1;;
@@ -48,6 +49,7 @@ public final class DumpHost {
 			printf 'mariadb-dump %s\\n' "$*" >> "$APUNTES"
 			case $MODO in
 			vacio) exit 0;;
+			grande) head -c 2000 /dev/urandom | base64;;
 			cortado) printf 'CREATE TABLE a (b int);\\nINSERT INTO a VAL'; exit 0;;
 			falla) printf 'CREATE TABLE a (b int);\\n-- Dump completed on 2027-01-02\\n'; exit 2;;
 			lleno) head -c 200000 /dev/urandom | base64;;

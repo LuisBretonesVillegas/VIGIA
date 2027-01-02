@@ -2,6 +2,7 @@ package dev.luisbretones.vigia.scheduler;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -19,12 +20,28 @@ final class AlertText {
 	private static final String OMITTED_PREFIX = "… avisos omitidos: ";
 	private static final Pattern OMITTED = Pattern.compile(OMITTED_PREFIX + "(\\d{1,9})");
 	private static final Pattern LINE_BREAK_OR_CONTROL = Pattern.compile("[\\p{Cc}\\u2028\\u2029]");
+	private static final String[] UNITS = {"kB", "MB", "GB", "TB"};
 
 	private AlertText() {
 	}
 
 	static String singleLine(String text) {
 		return LINE_BREAK_OR_CONTROL.matcher(text).replaceAll(" ");
+	}
+
+	/** Redondeado y exacto: "12,3 MB (12345678 bytes)". */
+	static String size(long bytes) {
+		String exact = bytes + " bytes";
+		if (bytes < 1000) {
+			return "(" + exact + ")";
+		}
+		double value = bytes;
+		int unit = -1;
+		while (value >= 1000 && unit < UNITS.length - 1) {
+			value /= 1000;
+			unit++;
+		}
+		return String.format(Locale.of("es"), "%.1f %s (%s)", value, UNITS[unit], exact);
 	}
 
 	/** "a, b, c y M más": nombra como mucho los 20 primeros. */

@@ -1,6 +1,7 @@
 package dev.luisbretones.vigia.config;
 
 import java.time.Duration;
+import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -8,15 +9,21 @@ import java.util.List;
 import java.util.Map;
 import java.util.SequencedMap;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import dev.luisbretones.vigia.api.TokenHash;
 import dev.luisbretones.vigia.job.JobDefinition;
 import dev.luisbretones.vigia.job.JobSchedule;
+import dev.luisbretones.vigia.job.SizeLimit;
 
 /** La sección 'jobs' del YAML. */
 final class JobsConfig {
 
-	private static final Set<String> KEYS = Set.of("id", "schedule", "grace", "max_runtime", "token_sha256");
+	private static final Set<String> KEYS = Set.of("id", "schedule", "grace", "max_runtime", "anomaly", "size_since",
+			"token_sha256");
+	// dos decimales como mucho: es un tanto por ciento
+	private static final Pattern DROP = Pattern.compile("0\\.([0-9]{1,2})");
 
 	private JobsConfig() {
 	}
@@ -61,7 +68,7 @@ final class JobsConfig {
 		for (Object key : map.keySet()) {
 			if (!(key instanceof String name && KEYS.contains(name))) {
 				throw new ConfigException(prefix + "clave desconocida '" + ChecksConfigLoader.clean(key, 60)
-						+ "' (válidas: id, schedule, grace, max_runtime, token_sha256)");
+						+ "' (válidas: id, schedule, grace, max_runtime, anomaly, size_since, token_sha256)");
 			}
 		}
 		String id = text(map, "id", prefix);
@@ -70,9 +77,33 @@ final class JobsConfig {
 		// es opcional, pero sin valor es un error: se creería vigilado
 		Duration maxRuntime = map.containsKey("max_runtime") ? duration(map, "max_runtime", "PT4H", prefix) : null;
 		try {
-			return new JobDefinition(id, JobSchedule.parse(cron, grace), maxRuntime);
+			return new JobDefinition(id, JobSchedule.parse(cron, grace), maxRuntime, size(map, prefix));
 		} catch (IllegalArgumentException e) {
 			throw new ConfigException(prefix + e.getMessage());
+		}
+	}
+
+	/** Null si no se vigila el tamaño. */
+	private static SizeLimit size(Map<?, ?> map, String prefix) {
+		if (!map.containsKey("anomaly")) {
+			if (map.containsKey("size_since")) {
+				throw new ConfigException(prefix + "'size_since' necesita 'anomaly'");
+			}
+			return null;
+		}
+		Matcher drop = DROP.matcher(text(map, "anomaly", prefix));
+		int percent = drop.matches() ? Integer.parseInt((drop.group(1) + "0").substring(0, 2)) : 0;
+		if (percent == 0) {
+			throw new ConfigException(prefix + "'anomaly' debe estar entre \"0.01\" y \"0.99\", por ejemplo \"0.5\"");
+		}
+		if (!map.containsKey("size_since")) {
+			return new SizeLimit(percent, null);
+		}
+		String since = text(map, "size_since", prefix);
+		try {
+			return new SizeLimit(percent, LocalDate.parse(since));
+		} catch (DateTimeParseException e) {
+			throw new ConfigException(prefix + "'size_since' no es un día, por ejemplo \"2027-01-10\"");
 		}
 	}
 

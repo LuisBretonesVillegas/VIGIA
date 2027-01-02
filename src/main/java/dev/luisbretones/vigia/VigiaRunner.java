@@ -71,6 +71,8 @@ class VigiaRunner implements ApplicationRunner, DisposableBean {
 					"falta la propiedad vigia.config (ruta al checks.yml). Ejemplo: --vigia.config=/opt/vigia/checks.yml");
 		}
 		VigiaConfig config = ChecksConfigLoader.load(Path.of(configPath));
+		Clock clock = Clock.systemUTC();
+		rejectFutureSizeSince(config.jobs(), clock);
 		ApiSettings api = ApiSettings.from(environment::getProperty).orElse(null);
 		if (api == null && !config.jobs().isEmpty()) {
 			throw new IllegalStateException("la sección 'jobs' necesita la API para que los trabajos puedan avisar:"
@@ -86,7 +88,6 @@ class VigiaRunner implements ApplicationRunner, DisposableBean {
 		StateStore store = new JdbcStateStore(dataSource);
 		JdbcWatchStore watchStore = new JdbcWatchStore(dataSource);
 		JobStateStore jobStateStore = new JdbcJobStateStore(dataSource);
-		Clock clock = Clock.systemUTC();
 		List<String> jobIds = config.jobs().stream().map(JobDefinition::id).toList();
 		Map<String, SavedState> saved = new HashMap<>();
 		Map<String, JobState> savedJobs = new HashMap<>();
@@ -104,6 +105,15 @@ class VigiaRunner implements ApplicationRunner, DisposableBean {
 		startScheduler(notifier, store, config, saved, watchStore, jobStateStore, savedJobs, clock, api);
 		log.info("Vigía en marcha: {} checks y {} trabajos cargados desde {}", definitions.size(), jobIds.size(),
 				configPath);
+	}
+
+	/** Con un día futuro no se miraría ningún tamaño hasta entonces. */
+	private static void rejectFutureSizeSince(List<JobDefinition> jobs, Clock clock) {
+		for (JobDefinition job : jobs) {
+			if (job.size() != null && job.size().from().isAfter(clock.instant())) {
+				throw new IllegalStateException("trabajo `" + job.id() + "`: 'size_since' es un día futuro");
+			}
+		}
 	}
 
 	/**

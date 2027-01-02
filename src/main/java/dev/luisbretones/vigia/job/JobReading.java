@@ -7,14 +7,15 @@ import org.springframework.dao.DataAccessException;
 
 /**
  * El veredicto, el último éxito no descartado con el que se calculó, el fallo
- * que manda y cuándo empezó la ejecución atascada. Esto último solo se mira si
- * no hay fallo ni plazo vencido. Con startsError (null si no hubo error) no se
- * sabe si hay atasco, pero lo demás vale.
+ * que manda, el tamaño de la última copia (null si no se compara) y cuándo
+ * empezó la ejecución atascada. El tamaño y el atasco solo se miran si no hay
+ * fallo ni plazo vencido. Con sizesError o startsError (null si no hubo error)
+ * no se sabe lo suyo, pero lo demás vale.
  */
-public record JobReading(JobVerdict verdict, Optional<Instant> lastSuccess, Optional<Instant> failure,
-		Optional<Instant> stuckSince, DataAccessException startsError) {
+public record JobReading(JobVerdict verdict, Optional<Instant> lastSuccess, Optional<Instant> failure, SizeReading size,
+		DataAccessException sizesError, Optional<Instant> stuckSince, DataAccessException startsError) {
 
 	public JobReading(JobVerdict verdict, Optional<Instant> lastSuccess, Optional<Instant> failure) {
-		this(verdict, lastSuccess, failure, Optional.empty(), null);
+		this(verdict, lastSuccess, failure, null, null, Optional.empty(), null);
 	}
 }

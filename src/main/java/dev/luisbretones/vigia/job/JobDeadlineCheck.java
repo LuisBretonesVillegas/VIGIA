@@ -8,7 +8,10 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataAccessException;
 
-/** Decide si un trabajo está en plazo, vencido o atascado. */
+/**
+ * Decide si un trabajo está en plazo, vencido o atascado, y si su última copia
+ * es demasiado pequeña.
+ */
 public final class JobDeadlineCheck {
 
 	private static final Logger log = LoggerFactory.getLogger(JobDeadlineCheck.class);
@@ -28,7 +31,9 @@ public final class JobDeadlineCheck {
 		return read(job).verdict();
 	}
 
-	/** Como check(), con el último éxito, el fallo que manda y el atasco. */
+	/**
+	 * Como check(), con el último éxito, el fallo que manda, el tamaño y el atasco.
+	 */
 	public JobReading read(JobDefinition job) {
 		// antes de leer: un éxito que llegue entretanto no puede parecer del futuro
 		Instant now = clock.instant();
@@ -50,9 +55,20 @@ public final class JobDeadlineCheck {
 			log.warn("Trabajo {}: {} fallo(s) con fecha futura descartado(s)", job.id(), discardedFailures);
 		}
 		boolean overdue = !now.isBefore(deadline);
+		boolean sound = !overdue && failure.isEmpty();
+		SizeReading size = null;
+		DataAccessException sizesError = null;
+		if (job.size() != null && sound && lastSuccess.isPresent()) {
+			try {
+				size = SizeReading.of(runs.sizes(job.id(), job.size().from(), lastSuccess.get()), job.size());
+			} catch (DataAccessException e) {
+				// no puede frenar los demás avisos
+				sizesError = e;
+			}
+		}
 		Optional<Instant> stuck = Optional.empty();
 		DataAccessException startsError = null;
-		if (job.maxRuntime() != null && !overdue && failure.isEmpty()) {
+		if (job.maxRuntime() != null && sound) {
 			try {
 				stuck = runs.openStart(job.id(), since, now)
 						.filter(started -> !now.isBefore(started.plus(job.maxRuntime())));
@@ -62,6 +78,7 @@ public final class JobDeadlineCheck {
 				startsError = e;
 			}
 		}
-		return new JobReading(new JobVerdict(overdue, deadline), lastSuccess, failure, stuck, startsError);
+		return new JobReading(new JobVerdict(overdue, deadline), lastSuccess, failure, size, sizesError, stuck,
+				startsError);
 	}
 }

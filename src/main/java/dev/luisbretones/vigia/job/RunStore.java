@@ -1,6 +1,7 @@
 package dev.luisbretones.vigia.job;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -55,6 +56,14 @@ public interface RunStore {
 	 * más de 5 minutos después de now no cuenta.
 	 */
 	default Optional<Instant> openStart(String jobId, Instant since, Instant now) {
+		throw new UnsupportedOperationException();
+	}
+
+	/**
+	 * Lo que ocupan los éxitos no descartados recibidos de from a until, los dos
+	 * incluidos y por orden de llegada. Null el que no lo dijo.
+	 */
+	default List<Long> sizes(String jobId, Instant from, Instant until) {
 		throw new UnsupportedOperationException();
 	}
 }

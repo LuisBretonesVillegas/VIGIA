@@ -4,17 +4,21 @@ import java.time.Duration;
 import java.util.regex.Pattern;
 
 /**
- * Trabajo declarado: su identificador, su horario y cuánto puede durar (null si
- * no se ha puesto máximo).
+ * Trabajo declarado: su identificador, su horario, cuánto puede durar y cuánto
+ * puede encoger su copia (null los que no se han puesto).
  */
-public record JobDefinition(String id, JobSchedule schedule, Duration maxRuntime) {
+public record JobDefinition(String id, JobSchedule schedule, Duration maxRuntime, SizeLimit size) {
 
 	private static final Pattern ID = Pattern.compile("[a-z0-9][a-z0-9-]{0,62}");
 	// como la tolerancia: un máximo enorme equivale a no vigilar
 	private static final Duration MAX_RUNTIME = Duration.ofDays(7);
 
 	public JobDefinition(String id, JobSchedule schedule) {
-		this(id, schedule, null);
+		this(id, schedule, null, null);
+	}
+
+	public JobDefinition(String id, JobSchedule schedule, Duration maxRuntime) {
+		this(id, schedule, maxRuntime, null);
 	}
 
 	/** Solo un id válido puede copiarse a un mensaje. */

@@ -140,7 +140,7 @@ obligatorios, una vez cada uno. Desde la 2.4, el éxito admite además `&bytes=<
 | 401 | Token malo o trabajo inexistente |
 | 404 / 405 | Otra ruta / otro método |
 | 409 | El mismo `run_id` con otro resultado: vale el primero |
-| 422 | `finished_at` de hace más de 15 minutos o más de 5 en el futuro |
+| 422 | `finished_at` de hace más de 15 minutos o más de 5 en el futuro, o falta `bytes` en un trabajo con `anomaly` |
 | 429 | Demasiadas peticiones, con `Retry-After` |
 | 503 | No se ha guardado: reintentar. Sin detalles de la base |
 
@@ -983,7 +983,7 @@ No se divide más. Cada commit lleva los tests primero, la suite completa y `seg
 | Paso | Commits | Estado |
 |---|---|---|
 | El tamaño llega | 1. V10 (`job_run.bytes`) y API. 2. Los volcados lo envían | Hecho |
-| Tamaño anómalo | 3. `anomaly` y `size_since` en el YAML, cálculo y 🔴 | Pendiente |
+| Tamaño anómalo | 3. `anomaly` y `size_since` en el YAML, cálculo y 🔴 | Hecho |
 | Informe semanal | 4. V11 (`weekly_report`), texto y envío | Pendiente |
 | Guía y cierre | 5. Solo documentación | Pendiente |
 
@@ -1015,7 +1015,7 @@ se simplifica.
   cortadas que lleguen seguidas, no se dan por normales. El archivo no se borra.
 - **Una bajada lenta** acaba saltando, porque se compara siempre con el nivel más alto.
 - **Si el cambio era bueno:** `size_since: "2027-01-10"` (un día, en Madrid). Solo cuentan las copias desde ese día, y se vuelve a aprender con 5.
-  Una fecha futura, o sin `anomaly`, es un error al arrancar. El 🟢 llega con la copia siguiente.
+  Una fecha futura, o sin `anomaly`, es un error al arrancar. El 🟢 llega con la copia siguiente, o al arrancar si después del 🔴 ya ha llegado otra.
 - **Un solo 🔴:** mismo estado DOWN que el fallo, el plazo y el atasco. Si no se pueden leer los tamaños, esos 🔴 salen igual, el 🟢 espera y a los
   15 minutos sale el aviso de que no se puede comprobar ese trabajo.
 - **vzdump y rsync no lo usan.** En vzdump la suma cambia al añadir máquinas, y ya se exige su número exacto. En rsync lo copiado cada día
@@ -1027,6 +1027,9 @@ Límites conocidos:
 - **Un pico de tres copias grandes en cinco seguidas sube la referencia para siempre.** Las normales que vengan después dan 🔴 hasta poner
   `size_since`.
 - Si entre dos pasadas llegan una copia anómala y otra buena, no hay 🔴.
+- Quien tenga el token de un trabajo puede mentir sobre su tamaño. Ya podía mandar un éxito falso: no gana nada nuevo.
+- Los tamaños se leen enteros en cada pasada. Quien tenga el token puede mandar 14 400 éxitos al día: tras meses sin que nadie lo vea, gastaría
+  memoria. Descartado leer solo los últimos: bajaría la referencia y serviría para callar el 🔴. Es otro motivo para mirar cuántas filas hay.
 
 ### Informe semanal
 

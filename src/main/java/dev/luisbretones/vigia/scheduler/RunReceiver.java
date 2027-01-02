@@ -31,6 +31,11 @@ final class RunReceiver {
 	}
 
 	SaveResult receive(UUID runId, RunOutcome outcome, Instant finishedAt, Long bytes) {
+		if (job.size() != null && outcome == RunOutcome.SUCCESS && bytes == null) {
+			AlertingTask.logSafely(
+					() -> log.warn("trabajo '{}': un éxito sin tamaño no se admite con 'anomaly'", job.id()));
+			return SaveResult.SIZE_MISSING;
+		}
 		SaveResult result = store.save(job.id(), runId, outcome, finishedAt, bytes);
 		if (result == SaveResult.REPEATED_DIFFERENT) {
 			// primero el aviso: un fallo del log no puede perderlo
