@@ -1462,7 +1462,7 @@ la fila de la 2.5 dice "Outbox hacia Alertmanager" y "La alerta llega aunque Ale
 
 ## Hyper Backup (entrega 2.3)
 
-**Estado: esperando la sonda. No se construye nada hasta tener su salida real.**
+**Estado: paso 1 hecho el 2027-01-02 con la salida real de la sonda. Faltan los pasos 2 y 3. Nada está instalado ni probado en el NAS.**
 
 Plan aprobado el 2027-01-02 por el Claude de Windows con permiso de Luis. Todas las decisiones de esta sección son **por Claude con permiso de
 Luis, pendientes de que lo revise**. Esta sección basta para construir la entrega sin haber visto la conversación en que se decidió.
@@ -1475,32 +1475,45 @@ Tres como mucho. Cada commit lleva los tests primero, la suite completa y `segur
 
 | Paso | Contenido | Estado |
 |---|---|---|
-| Antes | Luis ejecuta la sonda y entrega su salida | **Pendiente** |
-| 1. Lector, estado y aviso | `deploy/vigia-hyperbackup.sh`, con las líneas reales tapadas como datos de los tests | Sin empezar |
+| Antes | Luis ejecuta la sonda y entrega su salida | Hecho a mano el 2027-01-02. Falta la de las 03:33 |
+| 1. Lector, estado y aviso | `deploy/vigia-hyperbackup.sh`, con las líneas reales tapadas como datos de los tests | Hecho, con `HyperBackupScriptTest` |
 | 2. Romperlo | Contra la API real de Vigía en los tests: reinicio, rotación, truncado, línea a medias, saltos de reloj, Vigía caída, 422 y dos ejecuciones a la vez. Después, `rompedor` | Sin empezar |
 | 3. Guía y cierre | Instalar, probar, rotar el token y volver atrás | Sin empezar |
 
-**Por qué se espera:** el formato, las herramientas y los permisos del NAS deciden el script, y `CLAUDE.md` cierra la 2.3 con "el parser pasa con
+**Por qué se esperó:** el formato, las herramientas y los permisos del NAS deciden el script, y `CLAUDE.md` cierra la 2.3 con "el parser pasa con
 líneas reales del log". Construir con un formato supuesto daría tests verdes que no prueban nada.
+
+**Dos NAS** (pedido por Luis el 2027-01-02): el mismo script, sin editarlo, sirve en los dos. El `id` y el prefijo son argumentos, el estado va separado por `id`, y cada NAS tiene su
+token y su trabajo en el YAML. Una tarea de Hyper Backup por NAS.
 
 ### Lo que se sabe
 
-De un registro exportado a mano desde DSM, del 2026-07-20 al 2027-01-01: unas 490 líneas de una sola tarea, diaria a las 03:30.
+De la sonda ejecutada a mano en el NAS 1 el 2027-01-02 a las 15:49, y de un registro de la misma tarea exportado antes desde DSM. La tarea es diaria, a las 03:30.
 
-| Texto | Veces |
-|---|---|
-| `[WebDAV][Hetzner offsite] Backup task started.` | 157 |
-| `[WebDAV][Hetzner offsite] Backup task finished successfully. [N files scanned] [...]`, con 2, 3 o 4 corchetes al final | 110 |
-| `[WebDAV][Hetzner offsite] Failed to run backup task.` | 48 |
-| `[WebDAV][Hetzner offsite] Exception occurred while backing up data. (...)`, que acompaña al anterior | 47 |
-| `[WebDAV][Hetzner offsite] Failed to start backup task.` | 1 |
-| `[WebDAV][Hetzner offsite] Backup integrity check has started.` | 15 |
-| `[WebDAV][Hetzner offsite] Backup integrity check is finished. No error was found.` | 15 |
-| `[Hetzner offsite] Trigger version rotation.`, sin el tipo | 110 |
-| `Scheduled backup has been skipped because it collides an undergoing backup task...`, sin nombre de tarea | 2 |
+- **Sistema:** DSM 7.1.1, build 42962, update 9. La sonda corre como root.
+- **Herramientas:** están todas las que busca la sonda. bash 4.4.23 y curl 7.79.1 con OpenSSL 1.1.1t, que admite `--tlsv1.2`, `--tlsv1.3`, `--cacert`, `--capath`, `--noproxy` y
+  `--proto`. El script solo usa esas y las que la propia sonda ya ejecutó (`wc`, `date`).
+- **Archivo:** `/var/log/synolog/synobackup.log`, `-rw-rw----` con uid 1 y gid 19, 54 KB y 511 líneas. No existe en `/var/log/synology/`.
+- **Rotación:** al llegar a 2 MB, con 2 copias y sin `copytruncate`: el archivo pasa a ser otro. A este ritmo, una vez cada varios años.
+- **Formato:** nivel, fecha `AAAA/MM/DD HH:MM:SS`, usuario y mensaje, separados por tabuladores. Sin CR. Niveles `info`, `err` y `warning`. Mensajes en inglés.
 
-- Niveles: Information, Warning y Error.
-- El reloj del NAS volvió al año 2000 muchas veces, seguramente por cortes de luz. **La hora de las líneas no es fiable:** manda su orden.
+| Nivel | Texto | Veces |
+|---|---|---|
+| info | `[WebDAV][Hetzner offsite] Backup task started.` | 158 |
+| info | `[WebDAV][Hetzner offsite] Backup task finished successfully.` y los corchetes de abajo | 111 |
+| info | `[Hetzner offsite] Trigger version rotation.`, sin el tipo | 111 |
+| err | `[WebDAV][Hetzner offsite] Failed to run backup task.` | 48 |
+| err | `[WebDAV][Hetzner offsite] Exception occurred while backing up data. (...)`, que acompaña al anterior | 47 |
+| err | `[WebDAV][Hetzner offsite] Failed to start backup task.` | 1 |
+| info | `[WebDAV][Hetzner offsite] Backup integrity check has started.` | 16 |
+| info | `[WebDAV][Hetzner offsite] Backup integrity check is finished. No error was found.` | 16 |
+| warning | ` Scheduled backup has been skipped because it collides an undergoing backup task...`, con un espacio delante y sin nombre de tarea | 2 |
+| info | La creación de la tarea, sin su prefijo | 1 |
+
+- **Corchetes de un final bueno:** `[N files scanned]` y después `[N files unchanged]` (80 veces), `[N new files] [N files unchanged]` (17), `[N new files] [N files modified] [N files
+  unchanged]` (13) o `[N new files]` (1).
+- **Orden normal al acabar:** inicio, final bueno, rotación de versiones y, a veces, integridad.
+- El reloj del NAS volvió al año 2000: 89 líneas y 5 saltos atrás. **La hora de las líneas no es fiable:** manda su orden.
 - Lo normal son unos 8 minutos, pero algunas copias tardaron de 8 a 11 horas.
 - Hubo 48 días seguidos sin copia buena por un fallo de DNS, y noches sin ninguna línea.
 - Luis no tiene SSH al NAS. Entra en DSM y puede crear una tarea en su Programador que ejecute un script y le enseñe la salida.
@@ -1509,13 +1522,12 @@ De un registro exportado a mano desde DSM, del 2026-07-20 al 2027-01-01: unas 49
 
 | Qué | Cómo se sabrá |
 |---|---|
-| El archivo interno. Se cree que es `/var/log/synolog/synobackup.log`, con nivel, fecha, usuario y mensaje separados por tabuladores. Un foro lo sitúa en `/var/log/synology/` | Sonda, apartados 3 y 5 |
-| Cómo se escriben ahí los niveles, el idioma y el texto de los corchetes de un final bueno | Sonda, 5 |
-| Permisos del registro y su rotación | Sonda, 3 y 4 |
-| `curl` con TLS 1.2 o posterior, `flock`, `sha256sum`, versión de bash | Sonda, 2 |
-| Si DSM escribe mientras dura la copia | Sonda a las 03:33 |
+| Si DSM escribe mientras dura la copia | Sonda a las 03:33. Da igual para el script: solo importa cuándo escribe el final |
 | Si el Programador permite repetir cada 5 minutos, y si lanza una ejecución con la anterior en marcha | Lo primero, mirando el desplegable. Lo segundo, sin paso: el script lleva cerrojo |
-| El texto de una copia cancelada, de una parcial y de una integridad con errores | Solo si ya han ocurrido y siguen en el registro |
+| El texto de una copia cancelada, de una parcial y de una integridad con errores | No están en el registro. El script calla si no es nivel `err`, y avisa el plazo |
+| Si Hyper Backup escribe otros corchetes, por ejemplo con archivos borrados | Al verlos: hasta entonces, esa copia buena no cuenta y sale 🔴 por plazo |
+| Qué cambia al pasar a DSM 7.2.2, que Luis tiene pendiente | **Repetir la sonda después de actualizar** |
+| El formato en el segundo NAS, y el prefijo de su tarea | La misma sonda en él, cambiando `TAREA` |
 | Si una actualización de DSM conserva `/root` | Sin paso: si lo borra, sale 🔴 por plazo |
 | Los nombres exactos de los menús de DSM | Al crear la tarea |
 
@@ -1532,7 +1544,7 @@ De un registro exportado a mano desde DSM, del 2026-07-20 al 2027-01-01: unas 49
 ### Qué se ejecuta
 
 `deploy/vigia-hyperbackup.sh`, **cada 5 minutos en el Programador de tareas de DSM, como root**. Lee las líneas nuevas, avisa si hay un final y termina.
-No cambia nada en Java, la API ni la base. Root solo se cambia por otro usuario si la sonda muestra que ese usuario puede leer el registro. Si DSM no permite
+No cambia nada en Java, la API ni la base. Sigue como root: el registro solo lo leen su dueño y el grupo 19, y `/root` solo root. Si DSM no permite
 cada 5 minutos, hay que revisar los 10 minutos de "No repetir un éxito viejo".
 
 Reutiliza `report` y `say` de `vigia-job.sh` con `VIGIA_RETRY_FOR=0`, que hace un solo intento. **Sin `vigia_begin`:** pone una salida que avisa de fallo cada vez que el script
@@ -1540,20 +1552,20 @@ termina sin copia. Necesita, por tanto, su propia validación del `id` y su prop
 
 ### Qué cuenta como qué
 
-El prefijo de la tarea (`[WebDAV][Hetzner offsite] `) es un argumento y se compara entero. Solo cuentan líneas completas, acabadas en salto de línea. Los niveles son los del
-registro exportado: el archivo puede escribirlos de otra forma.
+El prefijo de la tarea (`[WebDAV][Hetzner offsite]`) es un argumento y se compara entero, con el espacio que lo sigue: el script lo pone si falta. Solo cuentan líneas completas, acabadas en salto de línea.
 
 | Línea nueva | Acción |
 |---|---|
-| Nivel Information, prefijo exacto, `Backup task finished successfully.` y de 2 a 4 corchetes **de texto conocido** hasta el final de la línea | Éxito |
-| `Failed to run backup task.` o `Failed to start backup task.` | Fallo |
-| Cualquier otra de nivel Error de esa tarea, incluida `Exception occurred` y una integridad con errores | Fallo |
+| Nivel `info`, prefijo exacto, `Backup task finished successfully.` y de 2 a 4 corchetes **de texto conocido** hasta el final de la línea | Éxito |
+| Cualquiera de nivel `err` con ese prefijo: `Failed to run`, `Failed to start`, `Exception occurred` o una integridad con errores | Fallo |
 | Inicio, rotación de versiones, integridad correcta, copia saltada, otra tarea | Nada |
-| Cancelada, parcial, otro idioma u otro formato, sin nivel Error | Nada: avisa el plazo |
+| Cancelada, parcial, otro idioma u otro formato, sin nivel `err` | Nada: avisa el plazo |
 | Archivo ausente o ilegible | Nada, y el script termina distinto de 0: avisa el plazo |
 
 - Si en una misma lectura hay fallo y éxito, **manda el fallo**. Puede dejar un 🔴 de más hasta la copia siguiente, nunca un silencio.
-- Los corchetes importan: uno podría decir que se omitieron archivos. Su lista se cierra con la salida de la sonda.
+- Los corchetes importan: uno podría decir que se omitieron archivos. Solo valen los cuatro que ha enseñado la sonda, con `files scanned` el primero.
+- Una copia de 0 archivos que Hyper Backup da por buena cuenta como buena: el número de archivos queda fuera de la entrega.
+- Un error de la rotación de versiones, si lleva el prefijo corto de `Trigger version rotation`, no cuenta: no dice nada de la copia.
 
 ### No repetir un éxito viejo
 
@@ -1562,11 +1574,16 @@ registro exportado: el archivo puede escribirlos de otra forma.
 - **Se guarda** en `/root/.vigia/ID.state`, con cambio atómico: bytes leídos, SHA-256 de esos bytes, `boot_id`, segundos desde el arranque (`/proc/uptime`) y el aviso pendiente, con
   su `run_id`, su resultado y los segundos desde el arranque en que se vio.
 - **Solo se aceptan líneas nuevas si** el principio del archivo conserva el mismo SHA-256, el arranque es el mismo y la lectura anterior es de hace 10 minutos o menos.
-- **En otro caso** (primera vez, reinicio, rotación, truncado, tarea parada) se apunta la posición y no se avisa. Una copia buena que acabe justo ahí da un 🔴 falso: se prefiere al
+- **En otro caso** (primera vez, reinicio, rotación, truncado, tarea parada) se apunta la posición, se olvida el aviso pendiente y no se avisa. Una copia buena que acabe justo ahí da un 🔴 falso: se prefiere al
   silencio.
 - **Hora enviada:** la del NAS al detectar el final, hasta 10 minutos después del real. Al reintentar se calcula como "ahora menos los segundos transcurridos según el arranque", que no
   cambian si salta el reloj.
 - **Reintentos:** uno por pasada, con el mismo `run_id`, guardado antes de enviar. A los 15 minutos se abandona. Un final nuevo sustituye al pendiente.
+- **Límite conocido:** a una pasada cada 5 minutos, perder una ya deja la lectura al borde de los 10. Si además acaba ahí la copia, sale un 🔴 falso.
+- **Límite conocido, para que lo decida Luis:** el plazo no cubre un error que llega después de un éxito ya avisado, como una integridad mala. Si ese aviso no entra en 15 minutos, o antes
+  hay un reinicio o una rotación, se olvida, y la copia buena siguiente lo deja en silencio. Arreglarlo es conservar el fallo más tiempo.
+- **Límite conocido:** si el reloj se atrasa unos minutos entre un éxito y un error posterior, Vigía los toma por cambiados de orden y el error no cuenta. Se prueba en el paso 2.
+- **Si no se puede guardar el estado** no se envía nada: se repetiría el mismo final en cada pasada. Avisa el plazo.
 - **NAS en el año 2000:** el certificado aún no sería válido y `curl` no conectaría. Con un desfase menor, la API da 422 (más de 15 minutos de atraso o más de 5 de adelanto). No llega
   nada y avisa el plazo. No se usa `-k` ni se corrige la hora a escondidas. Luis debe revisar NTP en DSM.
 
@@ -1577,7 +1594,7 @@ registro exportado: el archivo puede escribirlos de otra forma.
 - El script también es de root y está fuera de carpetas compartidas: quien pudiera editarlo sería root. Nada de esto debe acabar dentro de la propia copia a Hetzner.
 - **Instalar sin SSH:** Luis sube el script, `vigia-job.sh` y `api.crt` a una carpeta privada. Una tarea única los instala, genera el token en el NAS y solo enseña su hash. Después se
   borran la tarea y la carpeta.
-- `curl` solo acepta el certificado de Vigía. Si no admite TLS 1.2 o posterior, se para y se replantea.
+- `curl` solo acepta el certificado de Vigía. El del NAS admite TLS 1.2 y 1.3.
 
 ### Plazos de Hyper Backup
 
@@ -1721,11 +1738,11 @@ A 2027-01-02. **Cerrada en el código no es cerrada de verdad:** nada de la v2 e
 | Entrega | Estado |
 |---|---|
 | 2.0, 2.1, 2.2, 2.4 y 2.5 | Cerradas en el código, con su suite en verde |
-| 2.3 | Plan aprobado, sin código. Esperando la sonda |
+| 2.3 | Paso 1 hecho: el script lee el registro y avisa. Faltan romperlo contra Vigía entera y la guía |
 
 **Falta:**
 
-- **La sonda y la 2.3:** sección "Hyper Backup (entrega 2.3)".
+- **Los pasos 2 y 3 de la 2.3,** la sonda a las 03:33 y repetirla al pasar a DSM 7.2.2: sección "Hyper Backup (entrega 2.3)".
 - **Instalar:** "Antes de instalar" y después "Conectar los trabajos".
 - **Pruebas a mano:** los volcados con los programas reales (pasos G, H e I), Proxmox y rsync (K a U, con el plazo vencido real), tamaños e informe (V a Z), y las 12 de "Pruebas a mano, en
   orden" de la 2.5.
@@ -1740,7 +1757,7 @@ A 2027-01-02. **Cerrada en el código no es cerrada de verdad:** nada de la v2 e
 
 **Por dónde seguir:**
 
-1. Luis ejecuta la sonda. No depende de instalar nada.
+1. Luis deja correr la sonda a las 03:33 y mira si el Programador permite cada 5 minutos. No depende de instalar nada.
 2. A la vez, puede instalar Vigía sin trabajos y conectar un primer volcado. La 2.3 no hace falta para eso.
-3. Con la salida de la sonda, comparar el formato con "Lo que se sabe", corregir esta sección si no coincide y construir los 3 pasos.
+3. Construir los pasos 2 y 3 de la 2.3.
 4. Instalar el script en el NAS solo cuando Vigía ya esté en marcha y otro trabajo avise bien.
