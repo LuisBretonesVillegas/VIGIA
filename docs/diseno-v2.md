@@ -14,7 +14,7 @@ Lo observable es su ausencia, y solo si se sabe cuándo debía haber terminado.
 | `id` | `dump-documentos` | Identificador estable: minúsculas, números y guiones; empieza por letra o número; 63 como mucho |
 | `schedule` | `0 2 * * *` | Cron, en Europe/Madrid |
 | `grace` | `PT2H` | Tolerancia tras la hora prevista, 7 días como mucho |
-| `max_runtime` | `PT1H` | Máximo entre `start` y el final |
+| `max_runtime` | `PT1H` | Opcional. Máximo entre `start` y el final, 7 días como mucho |
 | `min_bytes` | `50MB` | Tamaño mínimo |
 | `anomaly` | `0.5` | Desviación máxima respecto a la mediana reciente (entrega 2.4) |
 
@@ -22,7 +22,7 @@ Plazo = siguiente ejecución prevista tras el último éxito + `grace`. Sin éxi
 El cron se escribe con 5 campos; Vigía añade el de segundos que pide Spring.
 
 Límite conocido: el plazo cuenta desde la hora en que llega el éxito. Si una copia se atasca y acaba
-después de la hora prevista de la siguiente, cuenta como la siguiente. Se revisa con `max_runtime`.
+después de la hora prevista de la siguiente, cuenta como la siguiente. Con `max_runtime` ya ha salido antes el 🔴 del atasco.
 
 Cambio de hora: si el minuto o la hora del cron llevan `*`, el trabajo se espera en las dos horas
 repetidas de octubre y no se espera en la que falta en marzo. Si los dos son fijos, en octubre se
@@ -38,7 +38,7 @@ espera una vez, en la primera, y en marzo a las 03:00. Es la regla del cron de D
 | `success` con tamaño anómalo | UP a DOWN | Tamaño fuera de rango |
 | `success` válido | DOWN a UP | Recuperado |
 
-`start`, `max_runtime`, `min_bytes` y el tamaño anómalo no existen todavía: ver "Aplazado" en la API.
+`min_bytes` y el tamaño anómalo no existen todavía: ver "Aplazado" en la API. `start` y `max_runtime`, en la entrega 2.2.
 
 En los check-ins no hay `PENDING_DOWN`: la tolerancia ya va en el plazo. Los checks HTTP y ping
 de la v1 no cambian.
@@ -75,7 +75,6 @@ propósito da un 🔴 y el siguiente bueno un 🟢, en PostgreSQL y en MariaDB. 
 
 | Qué | Cuándo | Por qué |
 |---|---|---|
-| `start` y `max_runtime` | 2.2 | Hacen falta con vzdump, que dura horas. Exigen otra tabla y otra llamada |
 | Bytes, duración, sha256 y código de salida, y `min_bytes` | 2.4 | Nada los usa hasta entonces. Hasta la 2.4, el tamaño lo comprueba el script |
 | Motivo del fallo | Sin fecha | Es texto ajeno que acabaría en Telegram. El 🔴 dice que el trabajo avisó de que falló |
 | Purga de `job_run` | Se revisa en la 2.4 | Una copia diaria son 365 filas al año. Purgar daría a Vigía permiso para borrar historial |
@@ -129,6 +128,7 @@ arrancar: los avisos dan 401 y sale 🔴. La guía lo advierte en su paso D.
 |---|---|---|
 | POST | `/api/v1/checkins/{id}` | Terminó bien |
 | POST | `/api/v1/checkins/{id}/fail` | Terminó mal |
+| POST | `/api/v1/checkins/{id}/start` | Ha empezado. Su cuerpo es solo `run_id=<uuid>`: ver la entrega 2.2 |
 
 Cabecera `Authorization: Bearer <token>`. Cuerpo `run_id=<uuid>&finished_at=<segundos Unix>`: los dos campos son
 obligatorios, una vez cada uno y sin ninguno más. Descartado JSON: exige otra librería.
@@ -663,7 +663,7 @@ No se divide más. Cada commit lleva los tests primero, la suite completa y `seg
 
 | Paso | Commits | Estado |
 |---|---|---|
-| Ejecución atascada | 1. V9, `max_runtime` y motor. 2. Ruta `/start` | Pendiente |
+| Ejecución atascada | 1. V9, `max_runtime` y motor. 2. Ruta `/start` | Hecho |
 | Parte común | 3. Separar `vigia-job.sh` sin cambiar los volcados | Pendiente |
 | vzdump | 4. Hook y emisor | Pendiente |
 | rsync y cierre | 5. Script de rsync. 6. Guía y cierre | Pendiente |
@@ -712,7 +712,11 @@ Leídas el 2027-01-02. Los números de línea son de `master` ese día. No se sa
 - **¿Hacía falta?** Casi no: el plazo ya detecta cualquier atasco, pero más tarde. Cierra un hueco: una copia atascada que acaba después de la
   hora siguiente cuenta como la siguiente. Por eso va en su forma mínima, sin hora del cliente y sin tocar el cálculo del plazo.
 
-Límite conocido: un éxito viejo que se reintenta justo después de un `start` nuevo lo cierra. Queda el plazo.
+Límites conocidos:
+
+- Un éxito viejo que se reintenta justo después de un `start` nuevo lo cierra. Queda el plazo.
+- El límite de 30 por minuto por IP es común: un cliente en bucle con `start` retrasa los finales de ese equipo, como con cualquier otra petición.
+  Los scripts reintentan, y si un final se pierde queda el plazo.
 
 ### Parte común de los scripts
 

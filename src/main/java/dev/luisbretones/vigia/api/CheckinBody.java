@@ -12,6 +12,7 @@ record CheckinBody(UUID runId, Instant finishedAt) {
 	static final int MAX_BYTES = 1024;
 	private static final String RUN = "run_id=([0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})";
 	private static final String FINISHED = "finished_at=([0-9]{1,11})";
+	private static final Pattern RUN_ONLY = Pattern.compile(RUN);
 	private static final Pattern RUN_FIRST = Pattern.compile(RUN + "&" + FINISHED);
 	private static final Pattern FINISHED_FIRST = Pattern.compile(FINISHED + "&" + RUN);
 
@@ -24,6 +25,12 @@ record CheckinBody(UUID runId, Instant finishedAt) {
 		}
 		matcher = FINISHED_FIRST.matcher(text);
 		return matcher.matches() ? of(matcher.group(2), matcher.group(1)) : null;
+	}
+
+	/** El cuerpo de un inicio: solo run_id. Null si no vale. */
+	static UUID parseStart(byte[] bytes) {
+		Matcher matcher = RUN_ONLY.matcher(new String(bytes, StandardCharsets.ISO_8859_1));
+		return matcher.matches() ? UUID.fromString(matcher.group(1)) : null;
 	}
 
 	private static CheckinBody of(String runId, String finishedAt) {

@@ -10,4 +10,9 @@ import dev.luisbretones.vigia.job.SaveResult;
 public interface CheckinReceiver {
 
 	SaveResult receive(String jobId, UUID runId, RunOutcome outcome, Instant finishedAt);
+
+	/** El trabajo ha empezado. Al volver, ya está en la base. */
+	default void start(String jobId, UUID runId) {
+		throw new UnsupportedOperationException();
+	}
 }

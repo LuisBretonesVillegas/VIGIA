@@ -282,7 +282,7 @@ class CheckinServerTest {
 
 	@ParameterizedTest
 	@ValueSource(strings = {"/", "/api/v1/checkins", "/api/v1/checkins/", "/api/v1/checkins/dump/",
-			"/api/v1/checkins/dump/start", "/api/v1/checkins/dump/fail/", "/api/v1/checkins/dump/FAIL",
+			"/api/v1/checkins/dump/START", "/api/v1/checkins/dump/fail/", "/api/v1/checkins/dump/FAIL",
 			"/api/v2/checkins/dump", "/api/v1/checkins/../checkins/dump", "/api/v1/checkins/dump?x=1",
 			"/api/v1/checkins//fail", "/API/v1/checkins/dump"})
 	void otraRutaDa404(String path) throws IOException {

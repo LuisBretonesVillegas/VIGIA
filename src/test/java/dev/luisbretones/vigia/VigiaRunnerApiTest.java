@@ -287,6 +287,30 @@ class VigiaRunnerApiTest {
 	}
 
 	@Test
+	void unInicioPorLaApiSinFinalAvisaUnaVezAunqueVigiaSeReinicie(CapturedOutput output) throws IOException {
+		String limited = jobs + "    max_runtime: PT1H\n";
+		VigiaRunner first = start(limited);
+		UUID run = UUID.randomUUID();
+		assertThat(client.post(DECLARED + "/start", TOKEN, "run_id=" + run)).isEqualTo(204);
+		assertThat(client.post(DECLARED + "/start", TOKEN, "run_id=" + run)).isEqualTo(204);
+		first.destroy();
+		JdbcTemplate owner = new JdbcTemplate(database.owner());
+		assertThat(owner.queryForList("SELECT run_id FROM job_start WHERE job_id = 'declarado'", UUID.class))
+				.containsExactly(run);
+		// como si hubiera empezado hace 80 minutos
+		owner.update("UPDATE job_watch SET watched_since = now() - interval '90 minutes'");
+		owner.update("UPDATE job_start SET received_at = now() - interval '80 minutes'");
+
+		VigiaRunner second = start(limited);
+		await().atMost(Duration.ofSeconds(10)).until(() -> savedAs(ServiceStatus.DOWN));
+		second.destroy();
+		start(limited);
+		await().during(Duration.ofSeconds(1)).atMost(Duration.ofSeconds(5)).until(() -> savedAs(ServiceStatus.DOWN));
+
+		assertThat(alerts(output, "🔴 declarado")).singleElement().asString().contains("ha empezado y no ha terminado");
+	}
+
+	@Test
 	void niElTokenNiSuHashNiLasClavesSalenEnElLog(CapturedOutput output) throws IOException {
 		start(jobs);
 		post("");

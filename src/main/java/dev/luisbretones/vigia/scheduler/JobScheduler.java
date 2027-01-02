@@ -1,9 +1,11 @@
 package dev.luisbretones.vigia.scheduler;
 
+import java.time.Instant;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.function.LongSupplier;
@@ -15,7 +17,9 @@ import dev.luisbretones.vigia.job.JobDefinition;
 import dev.luisbretones.vigia.job.JobState;
 import dev.luisbretones.vigia.job.JobStateStore;
 import dev.luisbretones.vigia.job.RetirementStore;
+import dev.luisbretones.vigia.job.RunOutcome;
 import dev.luisbretones.vigia.job.RunStore;
+import dev.luisbretones.vigia.job.SaveResult;
 import dev.luisbretones.vigia.state.ServiceStatus;
 
 /** Programa lo que vigila a los trabajos. */
@@ -64,7 +68,17 @@ public final class JobScheduler {
 	public CheckinReceiver receiver(RunStore runs) {
 		Map<String, RunReceiver> receivers = new HashMap<>();
 		watched.forEach((job, task) -> receivers.put(job.id(), new RunReceiver(job, runs, task)));
-		return (jobId, runId, outcome, finishedAt) -> receivers.get(jobId).receive(runId, outcome, finishedAt);
+		return new CheckinReceiver() {
+			@Override
+			public SaveResult receive(String jobId, UUID runId, RunOutcome outcome, Instant finishedAt) {
+				return receivers.get(jobId).receive(runId, outcome, finishedAt);
+			}
+
+			@Override
+			public void start(String jobId, UUID runId) {
+				runs.saveStart(jobId, runId);
+			}
+		};
 	}
 
 	/**

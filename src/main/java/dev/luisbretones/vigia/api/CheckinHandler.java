@@ -5,8 +5,10 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.IntSupplier;
 import java.util.function.LongSupplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -26,7 +28,7 @@ import dev.luisbretones.vigia.persistence.DatabaseErrors;
 final class CheckinHandler implements HttpHandler {
 
 	private static final Logger log = LoggerFactory.getLogger(CheckinHandler.class);
-	private static final Pattern ROUTE = Pattern.compile("/api/v1/checkins/([^/]++)(/fail)?");
+	private static final Pattern ROUTE = Pattern.compile("/api/v1/checkins/([^/]++)(/fail|/start)?");
 	private static final int PER_MINUTE_BY_IP = 30;
 	private static final int PER_MINUTE_BY_JOB = 10;
 	private static final int MAX_IPS = 1024;
@@ -39,6 +41,8 @@ final class CheckinHandler implements HttpHandler {
 	private final Clock clock;
 	private final RateLimiter byIp;
 	private final RateLimiter byJob;
+	// aparte: los inicios no gastan el límite de los finales de su trabajo
+	private final RateLimiter startsByJob;
 	private final DeniedLog denied;
 	// un guardado a la vez: la API usa una sola conexión con la base
 	private final ReentrantLock saving = new ReentrantLock();
@@ -50,6 +54,7 @@ final class CheckinHandler implements HttpHandler {
 		this.clock = clock;
 		this.byIp = new RateLimiter(PER_MINUTE_BY_IP, MAX_IPS, nanoTime);
 		this.byJob = new RateLimiter(PER_MINUTE_BY_JOB, Math.max(1, tokens.size()), nanoTime);
+		this.startsByJob = new RateLimiter(PER_MINUTE_BY_JOB, Math.max(1, tokens.size()), nanoTime);
 		this.denied = new DeniedLog(nanoTime);
 	}
 
@@ -98,7 +103,8 @@ final class CheckinHandler implements HttpHandler {
 			denied.add();
 			return 401;
 		}
-		wait = byJob.secondsToWait(jobId);
+		boolean start = "/start".equals(route.group(2));
+		wait = (start ? startsByJob : byJob).secondsToWait(jobId);
 		if (wait > 0) {
 			return tooMany(exchange, wait);
 		}
@@ -112,6 +118,13 @@ final class CheckinHandler implements HttpHandler {
 		if (bytes.length > CheckinBody.MAX_BYTES) {
 			return 413;
 		}
+		if (start) {
+			UUID runId = CheckinBody.parseStart(bytes);
+			return runId == null ? 400 : save(jobId, () -> {
+				receiver.start(jobId, runId);
+				return 204;
+			});
+		}
 		CheckinBody body = CheckinBody.parse(bytes);
 		if (body == null) {
 			return 400;
@@ -120,7 +133,11 @@ final class CheckinHandler implements HttpHandler {
 		if (body.finishedAt().isBefore(now.minus(MAX_AGE)) || body.finishedAt().isAfter(now.plus(MAX_AHEAD))) {
 			return 422;
 		}
-		return save(jobId, body, route.group(2) == null ? RunOutcome.SUCCESS : RunOutcome.FAIL);
+		RunOutcome outcome = route.group(2) == null ? RunOutcome.SUCCESS : RunOutcome.FAIL;
+		return save(jobId, () -> switch (receiver.receive(jobId, body.runId(), outcome, body.finishedAt())) {
+			case NEW, REPEATED_SAME -> 204;
+			case REPEATED_DIFFERENT -> 409;
+		});
 	}
 
 	private static int tooMany(HttpExchange exchange, long seconds) {
@@ -128,7 +145,8 @@ final class CheckinHandler implements HttpHandler {
 		return 429;
 	}
 
-	private int save(String jobId, CheckinBody body, RunOutcome outcome) {
+	/** saved guarda el aviso y devuelve el código de la respuesta. */
+	private int save(String jobId, IntSupplier saved) {
 		try {
 			if (!saving.tryLock(SAVE_WAIT_SECONDS, TimeUnit.SECONDS)) {
 				return 503;
@@ -141,10 +159,7 @@ final class CheckinHandler implements HttpHandler {
 			if (stopping) {
 				return 503;
 			}
-			return switch (receiver.receive(jobId, body.runId(), outcome, body.finishedAt())) {
-				case NEW, REPEATED_SAME -> 204;
-				case REPEATED_DIFFERENT -> 409;
-			};
+			return saved.getAsInt();
 		} catch (RuntimeException e) {
 			logSafely(() -> log.error("no se pudo guardar un aviso del trabajo '{}': {}", jobId,
 					DatabaseErrors.describe(e)));
