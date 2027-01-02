@@ -42,8 +42,9 @@ class DatabasePoolSizeTest {
 
 	@Test
 	void elPoolRealTieneUnaConexionPorCadaHiloQueUsaLaBase() throws IOException {
-		int threads = threadsUsingTheDatabase();
-		assertThat(threads).as("hilos encontrados").isGreaterThanOrEqualTo(2);
+		// más la API, que guarda de uno en uno
+		int threads = threadsUsingTheDatabase() + 1;
+		assertThat(threads).as("hilos encontrados").isGreaterThanOrEqualTo(3);
 
 		new ApplicationContextRunner().withInitializer(new ConfigDataApplicationContextInitializer())
 				.withConfiguration(AutoConfigurations.of(DataSourceAutoConfiguration.class))

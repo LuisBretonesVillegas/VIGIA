@@ -56,7 +56,7 @@ No se divide más. Cada commit lleva tests primero, suite completa y `seguridad`
 |---|---|---|
 | Sacar la clave | 1. Modo `--vigia.migrate` y migración V7. 2. Vigía valida la versión sin `vigia_owner`; unidad y `env.example` | Hecho |
 | El fallo avisa | 3. Un `fail` da 🔴 en la pasada siguiente | Hecho |
-| Abrir la puerta | 4. Tokens en el YAML. 5. Servidor TLS, contrato y límites, sin conectar. 6. Conectarlo y quitar el bloqueo | 4 y 5 hechos |
+| Abrir la puerta | 4. Tokens en el YAML. 5. Servidor TLS, contrato y límites, sin conectar. 6. Conectarlo y quitar el bloqueo | Hecho |
 | Volcados | 7. Script común de aviso y volcados de PostgreSQL y MariaDB. 8. Guía y cierre | Pendiente |
 
 `rompedor` da una sola vuelta, **al final del commit 6**: el riesgo está en la API. Da otra solo si encuentra algo grave.
@@ -193,9 +193,13 @@ Lo mismo pasa si se atrasa el reloj de Vigía, porque entre los avisos que cuent
   `RunReceiver` de su trabajo, con el mismo `JobTask` que lo vigila.
 - **La API se abre cuando el inicio de vigilancia de cada trabajo ya está guardado.** Un `fail` anterior a ese inicio no
   cuenta, así que uno que llegase antes de la primera pasada de un trabajo nuevo se perdería.
-- Se quitan el bloqueo de arranque y `--vigia.jobs-without-api` en el mismo commit.
-- Tests antiguos que cambian: `VigiaRunnerJobsTest`, `VigiaRunnerJobThreadTest` y `VigiaRunnerJobsWithoutApiTest`, cuyos
-  casos útiles pasan a usar la API, y `DatabasePoolSizeTest` (5 conexiones). Cambia el requisito, no se relajan.
+  Por eso ese inicio se guarda al arrancar, junto con las retiradas, y no en la primera pasada.
+- **Si la API no se puede abrir** (puerto ocupado, dirección que aún no existe), Vigía vigila igual, manda un 🔴 y lo reintenta
+  cada minuto. Al abrirla, un 🟢. Descartado no arrancar: systemd lo reiniciaría sin fin y los checks quedarían sin vigilar,
+  en silencio. Ese 🔴 vive en memoria, como el de la base.
+  Límite conocido: si falla a medio abrir, ya con el puerto cogido (sin memoria o sin hilos), el JDK no lo suelta y los
+  reintentos no sirven: el 🔴 se queda hasta reiniciar Vigía. Los checks y los plazos siguen.
+- El bloqueo de arranque y `--vigia.jobs-without-api` ya no existen: con trabajos, hace falta la API.
 
 ### Volcados (commits 7 y 8)
 
@@ -383,8 +387,6 @@ mueve el plazo ni recupera el trabajo. La contradicción queda en el log y sale 
   tiene un tope de tamaño: con Telegram caído, muchos ⚠️ seguidos expulsaban un 🔴 pendiente.
 - Cada ejecución avisa una vez, aunque se repita. Se recuerdan las últimas 100, para que la memoria no crezca.
 
-Hecho, sin conectar: no recibe nada hasta la API de la 2.1.
-
 Límites conocidos:
 
 - Tras un reinicio, o después de otras 100 contradicciones, la misma puede avisar otra vez.
@@ -401,8 +403,7 @@ comillas si YAML pudiera tomarlos por otra cosa (`010`, `on` o un hash solo con 
 - En la raíz solo valen `checks` y `jobs`, y en un trabajo solo sus cuatro claves. Otra clave es un error: un `grase` mal
   escrito pasaría desapercibido.
 - Una clave repetida es un error en cualquier nivel. Antes ganaba la última en silencio.
-- Hasta la API de la 2.1, Vigía no arranca si hay trabajos: nadie podría avisar de sus ejecuciones y todos darían
-  falsa alarma.
+- Con trabajos y sin la API configurada, Vigía no arranca: nadie podría avisar y todos darían falsa alarma.
 
 Aprobado por Luis el 2026-12-31. Decidido por Claude el 2026-12-31 y el 2027-01-01, pendiente de que Luis lo revise:
 
@@ -442,7 +443,7 @@ texto "ya se vigila otra vez".
 ### Trabajos conectados y trabajos que no se pueden comprobar
 
 Todos los trabajos comparten un hilo, distinto del de los checks y del de la sonda. Cada minuto, una pasada los comprueba
-de uno en uno. El pool tiene cuatro conexiones, una por hilo.
+de uno en uno. El pool tiene cinco conexiones: una por cada hilo que usa la base y otra para la API, que guarda de uno en uno.
 
 Si un trabajo pasa **más de 15 minutos** sin una lectura buena, sale un ⚠️, aunque la sonda de la base vaya bien.
 
@@ -452,9 +453,6 @@ Si un trabajo pasa **más de 15 minutos** sin una lectura buena, sale un ⚠️,
   leyó, cuenta desde el arranque.
 - El ⚠️ nombra solo los que se suman, 20 como mucho, y dice siempre cuántos son. El 🟢 sale cuando no queda ninguno.
 
-**Opción `--vigia.jobs-without-api=true`:** quita el bloqueo de arranque con trabajos, solo para pruebas. Desactivada por
-defecto, solo la activa el valor `true` y deja una línea en el log en cada arranque. **Se quita en la 2.1.**
-
 Límites conocidos:
 
 - Si la base cae a mitad de una pasada, los trabajos ya leídos vencen una pasada después: pueden salir dos ⚠️.
@@ -462,8 +460,8 @@ Límites conocidos:
   10 s por cada trabajo con un aviso pendiente. Con muchos trabajos, los avisos salen más tarde, pero no se pierden.
 - El aviso vive en memoria. Tras un reinicio se cuentan otra vez los 15 minutos: puede repetirse el ⚠️ o faltar su 🟢.
 
-Aprobado por Luis el 2026-12-31. Decidido por Claude el 2027-01-01, pendiente de que Luis lo revise: los textos, callar
-las recuperaciones parciales y que solo `true` active la opción.
+Aprobado por Luis el 2026-12-31. Decidido por Claude el 2027-01-01, pendiente de que Luis lo revise: los textos y callar
+las recuperaciones parciales.
 
 ### Antes de instalar
 

@@ -1,5 +1,6 @@
 package dev.luisbretones.vigia.scheduler;
 
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -8,11 +9,13 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.LongSupplier;
 
 import dev.luisbretones.vigia.alert.AlertNotifier;
+import dev.luisbretones.vigia.api.CheckinReceiver;
 import dev.luisbretones.vigia.job.JobDeadlineCheck;
 import dev.luisbretones.vigia.job.JobDefinition;
 import dev.luisbretones.vigia.job.JobState;
 import dev.luisbretones.vigia.job.JobStateStore;
 import dev.luisbretones.vigia.job.RetirementStore;
+import dev.luisbretones.vigia.job.RunStore;
 import dev.luisbretones.vigia.state.ServiceStatus;
 
 /** Programa lo que vigila a los trabajos. */
@@ -23,6 +26,7 @@ public final class JobScheduler {
 	private final AlertNotifier notifier;
 	private final ScheduledExecutorService executor;
 	private final LongSupplier nanoTime;
+	private final Map<JobDefinition, JobTask> watched = new HashMap<>();
 
 	public JobScheduler(AlertNotifier notifier, ScheduledExecutorService executor) {
 		this(notifier, executor, System::nanoTime);
@@ -47,11 +51,30 @@ public final class JobScheduler {
 		Map<String, JobTask> tasks = new LinkedHashMap<>();
 		for (JobDefinition job : jobs) {
 			JobState state = saved.getOrDefault(job.id(), new JobState(ServiceStatus.UP, null, null));
-			tasks.put(job.id(), new JobTask(job, check, state, notifier, store));
+			JobTask task = new JobTask(job, check, state, notifier, store);
+			tasks.put(job.id(), task);
+			watched.put(job, task);
 		}
 		// una sola pasada para todos: así una base caída da un aviso y no uno por
 		// trabajo
 		executor.scheduleWithFixedDelay(new JobRound(tasks, notifier, nanoTime), 0, INTERVAL_SECONDS, TimeUnit.SECONDS);
+	}
+
+	/** Quien guarda los avisos de los trabajos. Se llama después de watch(). */
+	public CheckinReceiver receiver(RunStore runs) {
+		Map<String, RunReceiver> receivers = new HashMap<>();
+		watched.forEach((job, task) -> receivers.put(job.id(), new RunReceiver(job, runs, task)));
+		return (jobId, runId, outcome, finishedAt) -> receivers.get(jobId).receive(runId, outcome, finishedAt);
+	}
+
+	/**
+	 * Abre la API ya mismo y, si no puede, avisa y lo reintenta cada minuto. Con la
+	 * API abierta, {@code open} no debe hacer nada.
+	 */
+	public void keepOpen(Runnable open) {
+		ApiTask task = new ApiTask(open, notifier);
+		task.run();
+		executor.scheduleWithFixedDelay(task, INTERVAL_SECONDS, INTERVAL_SECONDS, TimeUnit.SECONDS);
 	}
 
 	public void stop() {

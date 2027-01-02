@@ -21,7 +21,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-/** Hasta la API de la 2.1 nadie puede declarar ejecuciones. */
+/** Sin la API configurada, ningún trabajo puede avisar. */
 class VigiaRunnerJobsTest {
 
 	@TempDir
@@ -67,7 +67,7 @@ class VigiaRunnerJobsTest {
 				""");
 
 		assertThatThrownBy(() -> runner.run(new DefaultApplicationArguments())).isInstanceOf(RuntimeException.class)
-				.hasMessageContaining("2.1").hasMessageContaining("API").hasMessageContaining("ejecuciones");
+				.hasMessageContaining("vigia.api.address").hasMessageContaining("API").hasMessageContaining("avisar");
 
 		assertThat(database.hasTable("flyway_schema_history")).as("migraciones").isFalse();
 		assertThat(database.hasTable("check_state")).isFalse();

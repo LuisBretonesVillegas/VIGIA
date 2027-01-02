@@ -231,6 +231,8 @@ class CheckinServerTest {
 				request("POST", "/api/v1/checkins/DUMP", bearer(TOKEN), BODY),
 				request("POST", "/api/v1/checkins/%64ump", bearer(TOKEN), BODY),
 				request("POST", "/api/v1/checkins/no-existe/fail", bearer(TOKEN), BODY),
+				request("POST", "/api/v1/checkins/no-existe", "", BODY),
+				request("POST", "/api/v1/checkins/no-existe", bearer("mal"), BODY),
 				request("POST", DUMP, bearer(""), BODY), request("POST", DUMP, bearer(TOKEN.toUpperCase()), BODY),
 				request("POST", DUMP, bearer(TOKEN + "0"), BODY), request("POST", DUMP, bearer(sha256(TOKEN)), BODY),
 				request("POST", DUMP, "Authorization: Basic " + TOKEN + "\r\n", BODY),

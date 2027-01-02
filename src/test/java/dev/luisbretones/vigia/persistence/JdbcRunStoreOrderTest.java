@@ -151,4 +151,26 @@ class JdbcRunStoreOrderTest {
 		assertThat(store.save("dump", new UUID(0, 1), SUCCESS, NOW)).isEqualTo(SaveResult.NEW);
 		assertThat(store.lastSuccess("dump")).contains(NOW);
 	}
+
+	// solo un resultado distinto puede adelantarlo: si no, faltaría un éxito bueno
+	@Test
+	void dosExitosSeguidosCuentanAunqueElRelojDeLaCopiaSeHayaAtrasado() {
+		save("dump", SUCCESS, 100, 100);
+		save("dump", SUCCESS, 200, 50);
+
+		assertThat(at(300).lastSuccess("dump")).contains(NOW.plusSeconds(200));
+	}
+
+	// el run_id solo es único dentro de su trabajo
+	@Test
+	void unDescarteDeOtroTrabajoConElMismoRunIdNoQuitaElFallo() {
+		UUID shared = new UUID(7, 7);
+		at(100).save("otro", new UUID(7, 1), FAIL, NOW.plusSeconds(100));
+		at(110).save("otro", shared, SUCCESS, NOW.plusSeconds(50));
+		at(120).save("dump", shared, FAIL, NOW.plusSeconds(120));
+
+		save("dump", SUCCESS, 200, 60);
+
+		assertThat(at(300).lastSuccess("dump")).isEmpty();
+	}
 }

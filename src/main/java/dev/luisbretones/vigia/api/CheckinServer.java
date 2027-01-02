@@ -1,6 +1,7 @@
 package dev.luisbretones.vigia.api;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.net.InetSocketAddress;
 import java.time.Clock;
 import java.util.Map;
@@ -55,22 +56,33 @@ public final class CheckinServer {
 	}
 
 	/** Si ya está abierta o se ha parado, no hace nada. */
-	public synchronized void open() throws IOException {
+	public synchronized void open() {
 		if (server != null || stopped) {
 			return;
 		}
-		HttpsServer created = HttpsServer.create(new InetSocketAddress(settings.address(), settings.port()),
-				MAX_CONNECTIONS);
+		HttpsServer created;
+		try {
+			created = HttpsServer.create(new InetSocketAddress(settings.address(), settings.port()), MAX_CONNECTIONS);
+		} catch (IOException e) {
+			throw new UncheckedIOException(e);
+		}
 		workers = new ThreadPoolExecutor(THREADS, THREADS, 0, TimeUnit.SECONDS, new ArrayBlockingQueue<>(QUEUE),
 				task -> {
 					Thread thread = new Thread(task, "api");
 					thread.setDaemon(true);
 					return thread;
 				});
-		created.setHttpsConfigurator(new HttpsConfigurator(settings.tls()));
-		created.createContext("/", handler);
-		created.setExecutor(workers);
-		created.start();
+		try {
+			created.setHttpsConfigurator(new HttpsConfigurator(settings.tls()));
+			created.createContext("/", handler);
+			created.setExecutor(workers);
+			created.start();
+		} catch (Throwable e) {
+			// el JDK no suelta el puerto de un servidor sin arrancar: hará falta reiniciar
+			// Vigía
+			workers.shutdown();
+			throw e;
+		}
 		server = created;
 		log.info("API abierta en {}:{}", settings.address().getHostAddress(), settings.port());
 	}

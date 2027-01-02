@@ -1,6 +1,9 @@
 package dev.luisbretones.vigia.api;
 
 import java.io.IOException;
+import java.net.Socket;
+import java.net.SocketException;
+import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Clock;
@@ -83,12 +86,12 @@ class CheckinServerAttackTest {
 	/** Segundos hasta que el servidor corta. */
 	private long secondsUntilCut(String partial, boolean tls) throws IOException {
 		long start = System.nanoTime();
-		try (java.net.Socket socket = tls ? client.connect() : client.connectPlain()) {
+		try (Socket socket = tls ? client.connect() : client.connectPlain()) {
 			socket.getOutputStream().write(partial.getBytes(StandardCharsets.US_ASCII));
 			socket.getOutputStream().flush();
 			try {
 				socket.getInputStream().readAllBytes();
-			} catch (java.net.SocketTimeoutException e) {
+			} catch (SocketTimeoutException e) {
 				throw new AssertionError("no lo ha cortado");
 			} catch (IOException e) {
 				return Duration.ofNanos(System.nanoTime() - start).toSeconds();
@@ -158,6 +161,37 @@ class CheckinServerAttackTest {
 					socket.close();
 				}
 			}
+		}
+	}
+
+	@Test
+	void noAceptaMasDe32ConexionesALaVez() throws Exception {
+		List<Socket> open = new ArrayList<>();
+		int cut = 0;
+		try {
+			for (int i = 0; i < 40; i++) {
+				open.add(client.connectPlain());
+			}
+			for (Socket socket : open) {
+				cut += isCut(socket) ? 1 : 0;
+			}
+		} finally {
+			for (Socket socket : open) {
+				socket.close();
+			}
+		}
+		// 9 si la conexión con la que se esperó al arranque aún no se había cerrado
+		assertThat(cut).isBetween(8, 9);
+	}
+
+	private static boolean isCut(Socket socket) throws IOException {
+		socket.setSoTimeout(50);
+		try {
+			return socket.getInputStream().read() == -1;
+		} catch (SocketTimeoutException e) {
+			return false;
+		} catch (SocketException e) {
+			return true;
 		}
 	}
 }

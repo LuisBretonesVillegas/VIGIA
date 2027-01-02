@@ -21,6 +21,8 @@ import org.springframework.stereotype.Component;
 import dev.luisbretones.vigia.alert.AlertNotifier;
 import dev.luisbretones.vigia.alert.LogNotifier;
 import dev.luisbretones.vigia.alert.TelegramNotifier;
+import dev.luisbretones.vigia.api.ApiSettings;
+import dev.luisbretones.vigia.api.CheckinServer;
 import dev.luisbretones.vigia.config.CheckDefinition;
 import dev.luisbretones.vigia.config.ChecksConfigLoader;
 import dev.luisbretones.vigia.config.VigiaConfig;
@@ -28,6 +30,7 @@ import dev.luisbretones.vigia.job.JobDeadlineCheck;
 import dev.luisbretones.vigia.job.JobDefinition;
 import dev.luisbretones.vigia.job.JobState;
 import dev.luisbretones.vigia.job.JobStateStore;
+import dev.luisbretones.vigia.job.RunStore;
 import dev.luisbretones.vigia.persistence.DatabaseVersion;
 import dev.luisbretones.vigia.persistence.JdbcDatabaseProbe;
 import dev.luisbretones.vigia.persistence.JdbcJobStateStore;
@@ -51,6 +54,7 @@ class VigiaRunner implements ApplicationRunner, DisposableBean {
 	private final DataSource dataSource;
 	private CheckScheduler scheduler;
 	private JobScheduler jobScheduler;
+	private CheckinServer server;
 	private boolean stopped;
 
 	VigiaRunner(Environment environment, Flyway flyway, DataSource dataSource) {
@@ -67,14 +71,10 @@ class VigiaRunner implements ApplicationRunner, DisposableBean {
 					"falta la propiedad vigia.config (ruta al checks.yml). Ejemplo: --vigia.config=/opt/vigia/checks.yml");
 		}
 		VigiaConfig config = ChecksConfigLoader.load(Path.of(configPath));
-		// se compara el texto: solo "true" quita el bloqueo
-		boolean jobsWithoutApi = "true".equals(environment.getProperty("vigia.jobs-without-api"));
-		if (jobsWithoutApi) {
-			log.warn("jobs-without-api activada: los trabajos no pueden avisar de que han terminado bien y darán 🔴"
-					+ " al vencer su plazo. Es solo para pruebas y se quita en la 2.1");
-		} else if (!config.jobs().isEmpty()) {
-			throw new IllegalStateException("hay trabajos declarados y hasta la API de la 2.1 no pueden avisar de sus"
-					+ " ejecuciones: todos darían falsa alarma. Quita la sección 'jobs' del checks.yml");
+		ApiSettings api = ApiSettings.from(environment::getProperty).orElse(null);
+		if (api == null && !config.jobs().isEmpty()) {
+			throw new IllegalStateException("la sección 'jobs' necesita la API para que los trabajos puedan avisar:"
+					+ " falta vigia.api.address, vigia.api.cert y vigia.api.key");
 		}
 		List<CheckDefinition> definitions = config.checks();
 		// lo que esperar a la base no arregla debe fallar antes de esperarla
@@ -86,18 +86,22 @@ class VigiaRunner implements ApplicationRunner, DisposableBean {
 		StateStore store = new JdbcStateStore(dataSource);
 		JdbcWatchStore watchStore = new JdbcWatchStore(dataSource);
 		JobStateStore jobStateStore = new JdbcJobStateStore(dataSource);
+		Clock clock = Clock.systemUTC();
 		List<String> jobIds = config.jobs().stream().map(JobDefinition::id).toList();
 		Map<String, SavedState> saved = new HashMap<>();
 		Map<String, JobState> savedJobs = new HashMap<>();
-		new DatabaseWaiter(notifier, Clock.systemUTC(), Thread::sleep).await(() -> {
+		new DatabaseWaiter(notifier, clock, Thread::sleep).await(() -> {
 			DatabaseVersion.check(flyway);
 			store.resetMissing(names);
 			saved.putAll(store.loadAll());
 			watchStore.retireMissing(jobIds);
+			// antes de abrir la API: un fallo que llegase antes del inicio de vigilancia se
+			// perdería
+			jobIds.forEach(id -> watchStore.watchedSince(id, clock.instant()));
 			// después de retirar: así no se carga el estado viejo de un retirado
 			savedJobs.putAll(jobStateStore.loadAll());
 		});
-		startScheduler(notifier, store, config, saved, watchStore, jobStateStore, savedJobs);
+		startScheduler(notifier, store, config, saved, watchStore, jobStateStore, savedJobs, clock, api);
 		log.info("Vigía en marcha: {} checks y {} trabajos cargados desde {}", definitions.size(), jobIds.size(),
 				configPath);
 	}
@@ -132,7 +136,7 @@ class VigiaRunner implements ApplicationRunner, DisposableBean {
 
 	private synchronized void startScheduler(AlertNotifier notifier, StateStore store, VigiaConfig config,
 			Map<String, SavedState> saved, JdbcWatchStore watchStore, JobStateStore jobStateStore,
-			Map<String, JobState> savedJobs) {
+			Map<String, JobState> savedJobs, Clock clock, ApiSettings api) {
 		// destroy() llega desde otro hilo, quizá mientras se esperaba a la base
 		if (stopped) {
 			throw new IllegalStateException("Vigía se ha parado antes de empezar a vigilar");
@@ -143,14 +147,21 @@ class VigiaRunner implements ApplicationRunner, DisposableBean {
 		scheduler.watchDatabase(new JdbcDatabaseProbe(dataSource), Executors.newSingleThreadScheduledExecutor());
 		jobScheduler = new JobScheduler(notifier, Executors.newSingleThreadScheduledExecutor());
 		jobScheduler.start(watchStore);
-		Clock clock = Clock.systemUTC();
-		jobScheduler.watch(config.jobs(), new JobDeadlineCheck(new JdbcRunStore(dataSource, clock), watchStore, clock),
-				jobStateStore, savedJobs);
+		RunStore runStore = new JdbcRunStore(dataSource, clock);
+		jobScheduler.watch(config.jobs(), new JobDeadlineCheck(runStore, watchStore, clock), jobStateStore, savedJobs);
+		if (api != null) {
+			server = new CheckinServer(api, config.tokens(), jobScheduler.receiver(runStore), clock);
+			jobScheduler.keepOpen(server::open);
+		}
 	}
 
 	@Override
 	public synchronized void destroy() {
 		stopped = true;
+		// primero: un aviso que esté entrando termina de guardarse
+		if (server != null) {
+			server.stop();
+		}
 		if (scheduler != null) {
 			scheduler.stop();
 		}
