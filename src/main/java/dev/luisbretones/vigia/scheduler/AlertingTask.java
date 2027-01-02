@@ -7,6 +7,7 @@ import org.slf4j.LoggerFactory;
 
 import dev.luisbretones.vigia.alert.AlertException;
 import dev.luisbretones.vigia.alert.AlertNotifier;
+import dev.luisbretones.vigia.alert.RejectedTextException;
 import dev.luisbretones.vigia.persistence.DatabaseErrors;
 
 /**
@@ -203,7 +204,7 @@ abstract class AlertingTask implements Runnable {
 			return false;
 		}
 		try {
-			notifier.send(text);
+			deliver(text);
 			return true;
 		} catch (Throwable e) {
 			sendFailed = true;
@@ -211,6 +212,27 @@ abstract class AlertingTask implements Runnable {
 			logSafely(() -> log.error("no se pudo enviar la alerta de '{}': {}", name,
 					e instanceof AlertException ? e.getMessage() : typeOf(e)));
 			return false;
+		}
+	}
+
+	/**
+	 * Un texto rechazado se repetiría sin fin y atascaría los avisos siguientes. Si
+	 * también se rechaza el mínimo, el problema es el chat: se conserva el
+	 * original.
+	 */
+	private void deliver(String text) {
+		try {
+			notifier.send(text);
+		} catch (RejectedTextException e) {
+			notifier.send(AlertText.minimal(name, text));
+			// dentro de logSafely: ya está entregado, nada de esto puede hacer que se
+			// repita
+			logSafely(() -> {
+				for (String line : text.split("\n")) {
+					log.error("texto rechazado en la alerta de '{}': {}", AlertText.forLog(name),
+							AlertText.singleLine(line));
+				}
+			});
 		}
 	}
 

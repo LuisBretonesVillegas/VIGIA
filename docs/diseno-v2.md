@@ -1190,12 +1190,12 @@ del check, que no se repita, que una recuperación espere a guardarse y que una 
   base no necesita más conexiones y, si Vigía se corta, hay dos avisos como mucho enviados y sin borrar, que se repetirían. No limita el ritmo: si Telegram responde 429, se
   reintenta en la pasada siguiente. Con dos colas separadas, una para enviar y otra para guardar, `rompedor` repitió 8 avisos de 11 con la base lenta.
 - **Descartado un hilo de entrega aparte:** lo pendiente lo tocarían dos hilos, y habría que proteger con cerrojos justo lo que no puede perderse ni repetirse.
-- **Límite:** con Telegram colgado y 11 checks caídos, el último espera unos 50 s su turno, como antes. Los sanos no esperan.
+- **Límite:** con Telegram colgado y 11 checks caídos, el último espera unos 50 s su turno, como antes; con la base colgada también, hasta unos 100 s. Los sanos no esperan.
 - Los trabajos ya iban en otro hilo, uno detrás de otro. Con Telegram colgado, cada trabajo que avisa retrasa 10 s a los siguientes. Con plazos de horas no importa.
 
 **Un texto que Telegram rechaza (HTTP 400)** se sustituye en el momento por uno mínimo: las señales 🔴 y 🟢, el nombre solo con letras, números y `. _ -`, y "mira el log".
 
-- Si el mínimo entra, el problema era el texto: se da por entregado y el original queda en el log.
+- Si el mínimo entra, el problema era el texto: se da por entregado y el original queda entero en el log.
 - Si también lo rechaza, el problema es el chat (un chat mal puesto también da 400): se conserva el original y se reintenta entero.
 - Cualquier otro código, o un fallo de red, no prueba nada: se reintenta como siempre. Así no se cambia un aviso bueno por uno pobre.
 

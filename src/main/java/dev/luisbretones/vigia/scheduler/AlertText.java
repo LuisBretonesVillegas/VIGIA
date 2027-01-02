@@ -17,6 +17,9 @@ final class AlertText {
 	// caben la primera línea, la de omitidos y la última
 	private static final int MAX_LINE_WHEN_FULL = 1950;
 	private static final int MAX_LISTED = 20;
+	private static final int MAX_NAME_IN_MINIMAL = 60;
+	private static final List<String> SIGNS = List.of("🔴", "🟢", "⚠️", "📋");
+	private static final Pattern UNSAFE_IN_NAME = Pattern.compile("[^\\p{L}\\p{N} ._-]");
 	private static final String OMITTED_PREFIX = "… avisos omitidos: ";
 	private static final Pattern OMITTED = Pattern.compile(OMITTED_PREFIX + "(\\d{1,9})");
 	private static final Pattern LINE_BREAK_OR_CONTROL = Pattern.compile("[\\p{Cc}\\u2028\\u2029]");
@@ -27,6 +30,21 @@ final class AlertText {
 
 	static String singleLine(String text) {
 		return LINE_BREAK_OR_CONTROL.matcher(text).replaceAll(" ");
+	}
+
+	/**
+	 * Lo justo para saber qué mirar cuando Telegram rechaza el texto: la señal de
+	 * cada aviso, en su orden, y el nombre sin nada que pueda ser la causa.
+	 */
+	static String minimal(String name, String alerts) {
+		List<String> signs = new ArrayList<>();
+		for (String line : alerts.split("\n")) {
+			SIGNS.stream().filter(line::startsWith).forEach(signs::add);
+		}
+		// si son muchas, las últimas: dicen cómo está ahora
+		String recent = String.join("", signs.subList(Math.max(0, signs.size() - MAX_LISTED), signs.size()));
+		return recent + " " + cut(UNSAFE_IN_NAME.matcher(name).replaceAll("?"), MAX_NAME_IN_MINIMAL)
+				+ ": Telegram ha rechazado el texto de este aviso. Está en el log de Vigía.";
 	}
 
 	/** Redondeado y exacto: "12,3 MB (12345678 bytes)". */

@@ -59,8 +59,9 @@ public final class TelegramNotifier implements AlertNotifier {
 			HttpResponse<String> response = BoundedHttp.send(client, request, HttpResponse.BodyHandlers.ofString(),
 					TIMEOUT);
 			if (response.statusCode() != 200) {
-				throw new AlertException(
-						"Telegram devolvió HTTP " + response.statusCode() + ": " + truncate(redact(response.body())));
+				String error = "Telegram devolvió HTTP " + response.statusCode() + ": "
+						+ truncate(redact(response.body()));
+				throw response.statusCode() == 400 ? new RejectedTextException(error) : new AlertException(error);
 			}
 		} catch (IOException e) {
 			throw new AlertException("fallo de red enviando a Telegram: " + redact(e.getMessage()));
