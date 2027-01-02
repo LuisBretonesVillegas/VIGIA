@@ -1,11 +1,21 @@
 package dev.luisbretones.vigia.job;
 
+import java.time.Duration;
 import java.util.regex.Pattern;
 
-/** Trabajo declarado: su identificador y su horario. */
-public record JobDefinition(String id, JobSchedule schedule) {
+/**
+ * Trabajo declarado: su identificador, su horario y cuánto puede durar (null si
+ * no se ha puesto máximo).
+ */
+public record JobDefinition(String id, JobSchedule schedule, Duration maxRuntime) {
 
 	private static final Pattern ID = Pattern.compile("[a-z0-9][a-z0-9-]{0,62}");
+	// como la tolerancia: un máximo enorme equivale a no vigilar
+	private static final Duration MAX_RUNTIME = Duration.ofDays(7);
+
+	public JobDefinition(String id, JobSchedule schedule) {
+		this(id, schedule, null);
+	}
 
 	/** Solo un id válido puede copiarse a un mensaje. */
 	public static boolean isValidId(String id) {
@@ -20,6 +30,9 @@ public record JobDefinition(String id, JobSchedule schedule) {
 		}
 		if (schedule == null) {
 			throw new IllegalArgumentException("El horario del trabajo es obligatorio");
+		}
+		if (maxRuntime != null && (!maxRuntime.isPositive() || maxRuntime.compareTo(MAX_RUNTIME) > 0)) {
+			throw new IllegalArgumentException("'max_runtime' debe ser mayor que 0 y de 7 días como mucho");
 		}
 	}
 }

@@ -6,8 +6,9 @@ import java.util.Optional;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataAccessException;
 
-/** Decide si un trabajo está en plazo o vencido. */
+/** Decide si un trabajo está en plazo, vencido o atascado. */
 public final class JobDeadlineCheck {
 
 	private static final Logger log = LoggerFactory.getLogger(JobDeadlineCheck.class);
@@ -27,7 +28,7 @@ public final class JobDeadlineCheck {
 		return read(job).verdict();
 	}
 
-	/** Como check(), con el último éxito no descartado y el fallo que manda. */
+	/** Como check(), con el último éxito, el fallo que manda y el atasco. */
 	public JobReading read(JobDefinition job) {
 		// antes de leer: un éxito que llegue entretanto no puede parecer del futuro
 		Instant now = clock.instant();
@@ -48,6 +49,19 @@ public final class JobDeadlineCheck {
 		if (discardedFailures > 0) {
 			log.warn("Trabajo {}: {} fallo(s) con fecha futura descartado(s)", job.id(), discardedFailures);
 		}
-		return new JobReading(new JobVerdict(!now.isBefore(deadline), deadline), lastSuccess, failure);
+		boolean overdue = !now.isBefore(deadline);
+		Optional<Instant> stuck = Optional.empty();
+		DataAccessException startsError = null;
+		if (job.maxRuntime() != null && !overdue && failure.isEmpty()) {
+			try {
+				stuck = runs.openStart(job.id(), since, now)
+						.filter(started -> !now.isBefore(started.plus(job.maxRuntime())));
+			} catch (DataAccessException e) {
+				// no poder leer los inicios no puede frenar lo demás: un caído que no se
+				// recupera no avisaría de su fallo siguiente
+				startsError = e;
+			}
+		}
+		return new JobReading(new JobVerdict(overdue, deadline), lastSuccess, failure, stuck, startsError);
 	}
 }

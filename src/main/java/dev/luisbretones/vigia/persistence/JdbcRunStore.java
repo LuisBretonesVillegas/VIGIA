@@ -99,6 +99,39 @@ public final class JdbcRunStore implements RunStore {
 		return discardFuture(jobId, RunOutcome.FAIL, now);
 	}
 
+	@Override
+	public void saveStart(String jobId, UUID runId) {
+		if (jobId == null || jobId.isEmpty() || runId == null) {
+			throw new IllegalArgumentException("Faltan datos del inicio");
+		}
+		jdbc.update("INSERT INTO job_start (job_id, run_id, received_at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
+				jobId, runId, micros(clock.instant()));
+	}
+
+	@Override
+	public Optional<Instant> openStart(String jobId, Instant since, Instant now) {
+		List<OffsetDateTime> open = jdbc.query("""
+				WITH last AS (
+					SELECT * FROM job_start
+					WHERE job_id = ? AND received_at > ? AND received_at <= ?
+					ORDER BY received_at DESC, run_id LIMIT 1)
+				SELECT received_at FROM last s
+				WHERE NOT EXISTS (
+					SELECT 1 FROM job_run r WHERE r.job_id = s.job_id AND (r.run_id = s.run_id
+					OR r.outcome = 'SUCCESS' AND r.received_at > s.received_at AND NOT EXISTS (
+						SELECT 1 FROM job_run_discarded d WHERE d.job_id = r.job_id AND d.run_id = r.run_id)))
+				""", (row, n) -> row.getObject(1, OffsetDateTime.class), jobId, micros(since),
+				micros(now).plus(MAX_AHEAD));
+		return open.stream().findFirst().map(OffsetDateTime::toInstant);
+	}
+
+	/**
+	 * PostgreSQL redondea a microsegundos y podría adelantar la hora: se trunca.
+	 */
+	private static OffsetDateTime micros(Instant instant) {
+		return OffsetDateTime.ofInstant(instant.truncatedTo(ChronoUnit.MICROS), ZoneOffset.UTC);
+	}
+
 	private Optional<Instant> last(String jobId, RunOutcome outcome) {
 		OffsetDateTime last = jdbc.queryForObject("""
 				SELECT max(received_at) FROM job_run r

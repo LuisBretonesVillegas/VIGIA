@@ -144,7 +144,7 @@ class JdbcRunStoreOrderTest {
 		new JdbcTemplate(old.app()).update("INSERT INTO job_run (job_id, run_id, outcome, received_at)"
 				+ " VALUES ('dump', gen_random_uuid(), 'FAIL', '2027-06-10T00:00:00Z')");
 
-		assertThat(old.migrate()).isEqualTo(1);
+		assertThat(old.migrate()).isEqualTo(2);
 
 		JdbcRunStore store = new JdbcRunStore(old.app(), Clock.fixed(NOW, ZoneOffset.UTC));
 		assertThat(store.lastFailure("dump")).contains(Instant.parse("2027-06-10T00:00:00Z"));

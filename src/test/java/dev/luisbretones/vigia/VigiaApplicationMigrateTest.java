@@ -70,7 +70,7 @@ class VigiaApplicationMigrateTest {
 		Result result = lanzar(database.url(), "--vigia.config=" + tempDir.resolve("no-existe.yml"), "--vigia.migrate");
 
 		assertThat(result.code()).as(result.all()).isZero();
-		assertThat(result.out().lines()).contains("Base migrada: 8 migraciones aplicadas");
+		assertThat(result.out().lines()).contains("Base migrada: 9 migraciones aplicadas");
 		assertThat(result.all()).doesNotContain(SECRET, database.url(), "jdbc:", "Spring Boot", "Vigía en marcha");
 		assertThat(database.hasTable("job_watch")).isTrue();
 	}

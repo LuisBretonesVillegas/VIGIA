@@ -705,8 +705,8 @@ Leídas el 2027-01-02. Los números de línea son de `master` ese día. No se sa
 | `start` con fecha futura (más de 5 minutos) | No cuenta |
 
 - **Un `start` no puede ocultar ninguna alerta de las que ya había.** No entra en el cálculo del plazo ni en el de los fallos, y la tabla
-  solo se lee si no hay ni fallo ni plazo vencido. Si esa lectura falla, el trabajo queda como no comprobado: nada cambia, y a los 15 minutos
-  sale el aviso que ya existía. El fallo y el plazo siguen avisando aunque `job_start` no se pueda leer.
+  solo se lee si no hay ni fallo ni plazo vencido. Si esa lectura falla, todo lo demás sigue igual (también la recuperación) y a los 15 minutos
+  sale el aviso de que no se puede comprobar ese trabajo.
 - **`max_runtime`** es opcional, mayor que 0 y de 7 días como mucho. Sin él, los `start` se guardan y no alertan. Tiene que ser lo que tarda la
   copia más larga más 15 minutos (un final puede reintentarse 10), y menos que el intervalo entre copias.
 - **¿Hacía falta?** Casi no: el plazo ya detecta cualquier atasco, pero más tarde. Cierra un hueco: una copia atascada que acaba después de la

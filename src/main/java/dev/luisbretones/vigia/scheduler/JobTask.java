@@ -93,7 +93,7 @@ final class JobTask extends AlertingTask {
 		JobReading reading;
 		try {
 			reading = check.read(job);
-			lastReadSucceeded = true;
+			lastReadSucceeded = reading.startsError() == null;
 		} catch (DataAccessException e) {
 			// sin respuesta de la base no hay veredicto: nada cambia
 			logSafely(
@@ -106,6 +106,10 @@ final class JobTask extends AlertingTask {
 			return;
 		}
 
+		if (reading.startsError() != null) {
+			logSafely(() -> log.error("no se sabe si el trabajo '{}' está atascado: {}", job.id(),
+					DatabaseErrors.describe(reading.startsError())));
+		}
 		Instant success = reading.lastSuccess().orElse(null);
 		if (machine.status() == ServiceStatus.DOWN) {
 			forgetDiscardedSuccess(success);
@@ -114,11 +118,18 @@ final class JobTask extends AlertingTask {
 		String deadline = MADRID_TIME.format(reading.verdict().deadline());
 		Instant failure = reading.failure().orElse(null);
 		boolean overdue = reading.verdict().overdue();
-		// un solo estado: fallo y plazo vencido son el mismo incidente
-		if (failure != null || overdue) {
-			String reason = failure != null
-					? "ha avisado de que falló (" + MADRID_TIME.format(failure) + ")"
-					: "no ha llegado el aviso de que terminó bien. Plazo: " + deadline;
+		Instant stuck = reading.stuckSince().orElse(null);
+		// un solo estado: fallo, plazo vencido y atasco son el mismo incidente
+		if (failure != null || overdue || stuck != null) {
+			String reason;
+			if (failure != null) {
+				reason = "ha avisado de que falló (" + MADRID_TIME.format(failure) + ")";
+			} else if (overdue) {
+				reason = "no ha llegado el aviso de que terminó bien. Plazo: " + deadline;
+			} else {
+				reason = "ha empezado y no ha terminado a tiempo. Empezó: " + MADRID_TIME.format(stuck) + ". Límite: "
+						+ MADRID_TIME.format(stuck.plus(job.maxRuntime()));
+			}
 			String alertIfDown = pendingWith("🔴 " + job.id() + ": " + reason);
 			if (machine.onResult(false) == AlertEvent.WENT_DOWN) {
 				changePending(alertIfDown);
@@ -133,7 +144,7 @@ final class JobTask extends AlertingTask {
 			}
 		}
 		logSafely(() -> log.info("trabajo '{}' -> {} (plazo {})", job.id(),
-				failure != null ? "FALLO" : overdue ? "VENCIDO" : "en plazo", deadline));
+				failure != null ? "FALLO" : overdue ? "VENCIDO" : stuck != null ? "ATASCADO" : "en plazo", deadline));
 
 		saveAndSend();
 	}

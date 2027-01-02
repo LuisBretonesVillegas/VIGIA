@@ -50,7 +50,7 @@ class JobRetirementMigrationTest {
 	void unaBaseConV5YDatosConservaLasFilasYDejaLaMarcaNula() {
 		TestPostgres database = databaseAtV5();
 
-		assertThat(database.migrate()).isEqualTo(3);
+		assertThat(database.migrate()).isEqualTo(4);
 
 		assertThat(marks(database)).containsExactly("dump:false:nula", "viejo:true:nula");
 		assertThat(new JdbcTemplate(database.app()).queryForObject("SELECT status FROM job_state", String.class))
@@ -75,7 +75,7 @@ class JobRetirementMigrationTest {
 				reader.rollback();
 			}
 			assertThat(migrator.submit(database::migrate).get(Duration.ofSeconds(20).toSeconds(), TimeUnit.SECONDS))
-					.isEqualTo(3);
+					.isEqualTo(4);
 			assertThat(marks(database)).containsExactly("dump:false:nula", "viejo:true:nula");
 		} finally {
 			migrator.shutdownNow();

@@ -16,7 +16,7 @@ import dev.luisbretones.vigia.job.JobSchedule;
 /** La sección 'jobs' del YAML. */
 final class JobsConfig {
 
-	private static final Set<String> KEYS = Set.of("id", "schedule", "grace", "token_sha256");
+	private static final Set<String> KEYS = Set.of("id", "schedule", "grace", "max_runtime", "token_sha256");
 
 	private JobsConfig() {
 	}
@@ -61,18 +61,27 @@ final class JobsConfig {
 		for (Object key : map.keySet()) {
 			if (!(key instanceof String name && KEYS.contains(name))) {
 				throw new ConfigException(prefix + "clave desconocida '" + ChecksConfigLoader.clean(key, 60)
-						+ "' (válidas: id, schedule, grace, token_sha256)");
+						+ "' (válidas: id, schedule, grace, max_runtime, token_sha256)");
 			}
 		}
 		String id = text(map, "id", prefix);
 		String cron = text(map, "schedule", prefix);
-		String grace = text(map, "grace", prefix);
+		Duration grace = duration(map, "grace", "PT2H", prefix);
+		// es opcional, pero sin valor es un error: se creería vigilado
+		Duration maxRuntime = map.containsKey("max_runtime") ? duration(map, "max_runtime", "PT4H", prefix) : null;
 		try {
-			return new JobDefinition(id, JobSchedule.parse(cron, Duration.parse(grace)));
-		} catch (DateTimeParseException e) {
-			throw new ConfigException(prefix + "'grace' no es una duración ISO-8601, por ejemplo PT2H");
+			return new JobDefinition(id, JobSchedule.parse(cron, grace), maxRuntime);
 		} catch (IllegalArgumentException e) {
 			throw new ConfigException(prefix + e.getMessage());
+		}
+	}
+
+	private static Duration duration(Map<?, ?> map, String key, String example, String prefix) {
+		String text = text(map, key, prefix);
+		try {
+			return Duration.parse(text);
+		} catch (DateTimeParseException e) {
+			throw new ConfigException(prefix + "'" + key + "' no es una duración ISO-8601, por ejemplo " + example);
 		}
 	}
 

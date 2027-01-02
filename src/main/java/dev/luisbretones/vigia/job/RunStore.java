@@ -35,4 +35,18 @@ public interface RunStore {
 
 	/** Como discardFutureSuccesses(), pero solo con los FAIL. */
 	int discardFutureFailures(String jobId, Instant now);
+
+	/** El trabajo ha empezado. Repetir el run_id no cambia la primera hora. */
+	default void saveStart(String jobId, UUID runId) {
+		throw new UnsupportedOperationException();
+	}
+
+	/**
+	 * Cuándo empezó la ejecución que sigue abierta: el último inicio posterior a
+	 * since, si no tiene final ni ha llegado después un éxito no descartado. Uno de
+	 * más de 5 minutos después de now no cuenta.
+	 */
+	default Optional<Instant> openStart(String jobId, Instant since, Instant now) {
+		throw new UnsupportedOperationException();
+	}
 }

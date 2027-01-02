@@ -186,7 +186,7 @@ class JobsConfigTest {
 	// --- claves de un trabajo y de un check ---
 
 	@ParameterizedTest
-	@ValueSource(strings = {"grase", "max_runtime", "min_bytes", "Grace", "name"})
+	@ValueSource(strings = {"grase", "max-runtime", "min_bytes", "Grace", "name"})
 	void unaClaveDesconocidaEnUnTrabajoEsErrorYDiceElTrabajo(String key) throws IOException {
 		String message = errorOf(
 				withJobs(GOOD_JOB, job("dump-fotos", "\"0 3 * * *\"", "PT1H"), "    " + key + ": PT1H\n"));
