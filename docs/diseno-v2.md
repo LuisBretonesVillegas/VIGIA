@@ -1149,16 +1149,141 @@ avisos con tamaño. La base no se toca: arranca aunque sea más nueva.
 - En "Señales", cambiar "`success` (bytes, duración, sha256, código de salida) y `fail` (motivo)" por "`success` (bytes, opcional) y `fail`".
 - En "Pasa a DOWN si", cambiar "el tamaño se desvía demasiado de la mediana reciente" por "el tamaño baja demasiado respecto a su referencia".
 
-## Alertas
+## Entrega sin frenar, latido, métricas y espejo de Alertmanager (entrega 2.5)
 
-Hasta la 2.5, por Telegram como en la v1. En la 2.5, la alerta se guarda en la misma transacción
-que el cambio de estado y se envía a Alertmanager con reintentos (patrón outbox).
+Plan aprobado el 2027-01-02 por el Claude de Windows con permiso de Luis. Todas las decisiones de esta sección son **por Claude con permiso de
+Luis, pendientes de que lo revise**. Esta sección basta para seguir sin haber visto la conversación en que se decidió.
 
-Con el heartbeat, revisar `-XX:+ExitOnOutOfMemoryError`: es una opción de la JVM, no exige más código.
-Hasta entonces, si falta memoria, Vigía sigue vigilando.
+### Pasos de la 2.5
 
-Con el outbox, resolver también esto: una alerta que Telegram rechaza siempre atasca las siguientes
-de ese check, porque se reintenta sin fin y ocupa el único envío de cada pasada.
+No se divide más. Cada commit lleva los tests primero, la suite completa y `seguridad` APTO.
+
+| Paso | Commits | Estado |
+|---|---|---|
+| 1. Entrega sin frenar | 1. Un hilo por check. 2. Una alerta que Telegram rechaza no atasca a las demás | Pendiente |
+| 2. Latido y memoria | 3. Latido hacia un servicio externo. 4. `-XX:+ExitOnOutOfMemoryError` en la unidad | Pendiente |
+| 3. Métricas | 5. `GET /metrics` en la API que ya existe | Pendiente |
+| 4. Espejo de Alertmanager y cierre | 6. Espejo. 7. Guía y cierre | Pendiente |
+
+`rompedor` da una vuelta **al final del paso 1**, porque toca todos los avisos, y otra **al final del paso 4**, sobre los pasos 2 a 4. Al segundo fallo
+grave en el mismo sitio, se simplifica.
+
+### Quién avisa: Telegram directo
+
+**Telegram directo sigue siendo el que avisa, siempre e igual que en la 2.4.** Alertmanager es un espejo: recibe el estado, y que falle o se reinicie no cambia
+ningún aviso. La alerta ya se guarda en la misma fila y en la misma sentencia que el estado (`pending_alert`), y se reintenta en cada pasada hasta que
+Telegram responde 200. Eso es el outbox: no hace falta ninguna tabla.
+
+**Descartado por ahora: Alertmanager como canal principal.** Aceptar una alerta no es entregarla: responde 200 antes de notificar. Cubrirlo exigía cinco columnas
+más (V12), un respaldo a los 3 minutos y un recordatorio a las 36 h: más estado y más sitios donde perder una alerta, para un servicio que Luis aún no tiene.
+
+**Lo que se pierde, y lo decide Luis:** Alertmanager no es todavía el único enrutador, que es lo que él quería. Sus silencios y agrupaciones no afectan a lo que
+Vigía manda por Telegram. Queda **pendiente de que lo decida**, con Alertmanager ya instalado.
+
+### Entrega sin frenar (paso 1)
+
+**Un hilo por check.** Antes eran dos para todos: con Telegram colgado, cada envío ocupaba uno 10 s y los demás checks esperaban. Ahora un envío lento solo retrasa al
+check que avisa. Su pasada sigue siendo la misma, en un solo hilo: guardar, enviar, borrar lo pendiente. Por eso no cambia ninguna garantía: el orden dentro
+del check, que no se repita, que una recuperación espere a guardarse y que una caída no espere.
+
+- **Dos envíos y dos guardados de checks a la vez**, como con los dos hilos. Así la base no necesita más conexiones y una caída general no manda más mensajes de
+  golpe a Telegram, que limita a quien envía demasiados. Esperan su turno solo los que avisan o guardan, por orden de llegada.
+- **Descartado un hilo de entrega aparte:** lo pendiente lo tocarían dos hilos, y habría que proteger con cerrojos justo lo que no puede perderse ni repetirse.
+- Los trabajos ya iban en otro hilo, uno detrás de otro. Con Telegram colgado, cada trabajo que avisa retrasa 10 s a los siguientes. Con plazos de horas no importa.
+
+**Un texto que Telegram rechaza (HTTP 400)** se sustituye en el momento por uno mínimo: las señales 🔴 y 🟢, el nombre solo con letras, números y `. _ -`, y "mira el log".
+
+- Si el mínimo entra, el problema era el texto: se da por entregado y el original queda en el log.
+- Si también lo rechaza, el problema es el chat (un chat mal puesto también da 400): se conserva el original y se reintenta entero.
+- Cualquier otro código, o un fallo de red, no prueba nada: se reintenta como siempre. Así no se cambia un aviso bueno por uno pobre.
+
+### Latido (paso 2)
+
+Si caen Vigía, el host o la luz, nadie puede avisar desde casa. Vigía llama cada minuto a un servicio externo, y es ese servicio quien avisa si deja de recibir llamadas.
+
+- **Apagado si no se configura.** `VIGIA_HEARTBEAT_URL`, solo por variable de entorno. Es un secreto: quien la tenga puede fingir que Vigía vive. No sale en ningún log ni error.
+- Solo HTTPS, sin usuario en la URL y sin seguir redirecciones. Una URL que no vale impide arrancar, y el error no la enseña.
+- Un GET sin cuerpo, con `User-Agent: heartbeat`. No envía ningún dato de Luis, pero el servicio ve la IP pública de casa.
+
+Solo late si Vigía está vigilando de verdad. Cuenta pasadas **terminadas bien**, no hilos vivos: un hilo colgado también está vivo.
+
+| Condición | Margen |
+|---|---|
+| Cada check ha terminado una pasada, con el servicio en pie o caído | Su intervalo + 5 min |
+| La sonda de la base ha acertado | 2 min |
+| Todos los trabajos se han leído, y las demás tareas han terminado su pasada | 5 min |
+| La API está abierta, si está configurada | 5 min |
+| Ningún aviso lleva sin entregarse | 30 min |
+| Vigía lleva en marcha | 3 min: así un bucle de reinicios no parece salud |
+
+Cuando deja de latir, el log dice por qué, una vez por motivo.
+
+**Falta de memoria.** Con `-XX:+ExitOnOutOfMemoryError`, la JVM termina con el código 3 a la primera falta de memoria, sin ejecutar nada más, y systemd la levanta a los 10 s
+(`Restart=on-failure`). Compensa: un proceso sin memoria puede seguir en marcha sin vigilar, y lo pendiente está guardado. Se pierden los fallos que llevaba contados
+cada check y el estado del aviso de base. No cubre la falta de hilos del sistema, que lanza el mismo error por otro camino: eso lo nota el latido.
+
+### Métricas (paso 3, sin empezar)
+
+- `GET /metrics` en la API HTTPS de siempre, con su propio token: `vigia.metrics.token_sha256`. Sin puerto nuevo. Sin configurar, 404 como cualquier otra ruta. Con token malo o de
+  un trabajo, 401 vacío. El token de las métricas no sirve para avisar por un trabajo.
+- A mano, en el formato de texto 0.0.4: unas pocas líneas. Descartados Actuator y Micrometer, que son dependencias. Prometheus 3 exige el `Content-Type`:
+  `text/plain; version=0.0.4`. En los valores de etiqueta se escapan `\`, `"` y el salto de línea.
+- Salen de memoria, sin tocar la base. Mismo límite por IP.
+- Por trabajo: estado, último éxito y plazo. Por check: estado. Generales: base accesible, avisos sin entregar y última pasada buena de cada tarea. La etiqueta es `vigia_job`, porque
+  `job` la usa Prometheus.
+- Los nombres de los trabajos los ve quien tenga el token y, después, quien entre en Prometheus.
+
+### Espejo de Alertmanager (paso 4, sin empezar)
+
+Cada minuto, en su propio hilo, se envía el estado actual de cada check y trabajo, desde memoria. Sin migración y sin apuntar qué se ha confirmado. Apagado si no se configura.
+
+| Estado | `startsAt` | `endsAt` |
+|---|---|---|
+| Caído | ahora | ahora + 30 días |
+| Bien, o retirado del YAML | ahora - 5 min | ahora - 5 min |
+
+Comprobado en el código de la v0.35.1:
+
+| Hecho | Fuente |
+|---|---|
+| Sin `endsAt`, caduca en ahora + `resolve_timeout` (5 min) y se da por resuelta. Por eso se envía siempre | `api/v2/api.go`, `docs/alerts_api.md` |
+| **Con `endsAt` y sin `startsAt`, pone `startsAt` = `endsAt`.** Una caída quedaría en el futuro: se envían siempre los dos | `api/v2/api.go` |
+| Un `startsAt` que cambia no crea otro incidente: la identidad son las etiquetas, y al juntar dos envíos gana el inicio más antiguo | `alert/alert.go` (`Merge`), `notify/notify.go` (`hashAlert`) |
+| Una resuelta que nunca se notificó no avisa **si va sola en su grupo** | `notify/dedup_stage.go` (`needsUpdate`, sin entrada previa) |
+| **Si comparte grupo con otra que sigue caída, sí avisa** de la resuelta. La guía exige `group_by: [alertname, vigia_name]` | `notify/dedup_stage.go` (`IsResolvedSubset`) |
+| Una resuelta con `endsAt` en el futuro no cierra: gana el `endsAt` lejano anterior. De ahí los 5 min de margen si los relojes no coinciden | `alert/alert.go` (`Merge`) |
+| No se puede acortar el `endsAt` de una alerta activa: gana el más lejano | `alert/alert.go` (`Merge`) |
+| Al reiniciar olvida las alertas, pero guarda en disco lo ya notificado | `provider/mem`, `nflog` |
+
+- **Retirados del YAML:** como no se puede acortar el `endsAt`, se envían como resueltos. Sus nombres salen de las filas que `check_state` y `job_state` conservan: no hace falta guardar nada.
+  Solo quedaría una alerta abierta, 30 días como mucho, si se rehace la base.
+- **Etiquetas fijas:** `alertname` (`VigiaCheck` o `VigiaJob`), `vigia_name` y `source="vigia"`. El motivo no va en una etiqueta: cambiaría la identidad.
+- **Un envío por alerta**, para que una que Alertmanager rechace no afecte a las demás. Si no responde, se deja el resto para el minuto siguiente.
+- Los avisos sueltos (informe, retirados, contradicciones, base, API, fallo interno) no van al espejo: no tienen recuperación o no son un check ni un trabajo.
+- HTTPS, o HTTP solo en loopback. CA propia y usuario y clave opcionales: sin clave, cualquiera en la red puede silenciar.
+- **Avisos dobles:** la guía explicará un receptor sin destino para `source="vigia"`, o uno que vaya a otro canal. Si va al mismo chat, cada aviso llega dos veces.
+
+### Lo que no se puede probar aquí
+
+| Qué | Orden |
+|---|---|
+| Instalar el jar sin configurar nada nuevo: una caída y una recuperación llegan como siempre | 1 |
+| El latido contra un servicio real: que avise al parar Vigía y al apagar el host | 2 |
+| La opción de memoria con el Java del LXC | 3 |
+| Prometheus leyendo `/metrics` con su token y la CA | 4 |
+| Alertmanager de verdad: caída, recuperación y reinicio a mitad. Aquí se prueba con uno simulado | 5 |
+
+### Encender el latido (lo hace Luis)
+
+1. Crear una cuenta en un servicio de latidos y un check con **periodo 5 min y margen 10 min**. El aviso tiene que llegar por un canal que no dependa de casa ni del bot de Vigía:
+   correo en el móvil, por ejemplo.
+2. Poner la dirección en `/etc/vigia/env` (`VIGIA_HEARTBEAT_URL=...`) y reiniciar Vigía. A los 3 o 4 min, el servicio recibe la primera llamada.
+3. `systemctl stop vigia` y esperar 15 min: llega el aviso. Arrancarla y ver la recuperación.
+4. Cuando se pueda, repetir con el host apagado.
+
+Con la base caída llegan dos avisos: el de Telegram y, más tarde, el externo.
+
+**Para apagarlo:** quitar la línea, reiniciar y pausar el check en el servicio.
 
 ## Después: v3, la app
 
