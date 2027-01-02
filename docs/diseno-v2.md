@@ -531,6 +531,9 @@ Guía única. Vale para pasar **de la v1 directamente a la 2.1**: la 2.0 no est�
    10 minutos, que siga igual y que `systemctl show vigia -p NRestarts` dé 0. Si se puede, parar un servicio de prueba y
    ver su 🔴 y su 🟢.
 9. **La API y el primer trabajo:** sigue en "Conectar los trabajos". No seguir hasta que el paso 8 esté bien.
+10. **Latido, métricas y espejo: apagados al instalar.** En `/etc/vigia/env` sus líneas siguen comentadas. Se encienden después, de uno en uno y en ese orden, con las guías de la 2.5.
+    Una dirección de latido mal escrita impide arrancar, y entonces no se vigila nada; métricas o espejo mal puestos solo se apagan, con un `ERROR` en el log. Antes de cada cambio,
+    `cp -p /etc/vigia/env /etc/vigia/env.anterior`, y después, mirar `systemctl is-active vigia` y el log. Si no dice `active`, reponer la copia y reiniciar.
 
 **Actualizar más adelante:** los mismos pasos. El 5 ya está hecho.
 
@@ -1162,8 +1165,8 @@ No se divide más. Cada commit lleva los tests primero, la suite completa y `seg
 |---|---|---|
 | 1. Entrega sin frenar | 1. Un hilo por check. 2. Una alerta que Telegram rechaza no atasca a las demás | Hecho |
 | 2. Latido y memoria | 3. Latido hacia un servicio externo. 4. `-XX:+ExitOnOutOfMemoryError` en la unidad | Hecho |
-| 3. Métricas | 5. `GET /metrics` en la API que ya existe | Pendiente |
-| 4. Espejo de Alertmanager y cierre | 6. Espejo. 7. Guía y cierre | Pendiente |
+| 3. Métricas | 5. `GET /metrics` en la API que ya existe | Hecho |
+| 4. Espejo de Alertmanager y cierre | 6. Espejo. 7. Guía y cierre | Hecho en el código. Faltan las pruebas a mano |
 
 `rompedor` da una vuelta **al final del paso 1**, porque toca todos los avisos, y otra **al final del paso 4**, sobre los pasos 2 a 4. Al segundo fallo
 grave en el mismo sitio, se simplifica.
@@ -1171,7 +1174,11 @@ grave en el mismo sitio, se simplifica.
 **Paso 1, hecho el 2027-01-02.** `rompedor` encontró un fallo grave: con la base lenta, una caída general dejaba avisos enviados sin borrar y se repetían al reiniciar. Corregido
 en un commit propio, con su test. La segunda vuelta, solo sobre el arreglo, no encontró nada.
 
-**Paso 2, hecho el 2027-01-02.** El latido queda apagado hasta que Luis lo configure. `rompedor` lo mirará al final del paso 4. Los pasos 3 y 4 van en otra sesión.
+**Paso 2, hecho el 2027-01-02.** El latido queda apagado hasta que Luis lo configure.
+
+**Pasos 3 y 4, hechos el 2027-01-02.** Métricas y espejo quedan apagados hasta que Luis los configure. `rompedor` encontró dos fallos graves, corregidos con su test: un trabajo sin
+ninguna copia contaba como "bien" y podía cerrar una caída en el espejo, y una CA del espejo borrada impedía arrancar. En la segunda vuelta, el primer arreglo aún daba por bueno un
+trabajo repuesto en el YAML cuya última ejecución falló. Se simplificó: solo está bien si ha terminado bien desde que se vigila.
 
 ### Quién avisa: Telegram directo
 
@@ -1229,7 +1236,7 @@ Cuando deja de latir, el log dice por qué, una vez por motivo.
 (`Restart=on-failure`). Compensa: un proceso sin memoria puede seguir en marcha sin vigilar, y lo pendiente está guardado. Se pierden los fallos que llevaba contados
 cada check y el estado del aviso de base. No cubre la falta de hilos del sistema, que lanza el mismo error por otro camino: eso lo nota el latido.
 
-### Métricas (paso 3, sin empezar)
+### Métricas (paso 3)
 
 - `GET /metrics` en la API HTTPS de siempre, con su propio token: `vigia.metrics.token_sha256`. Sin puerto nuevo. Sin configurar, 404 como cualquier otra ruta. Con token malo o de
   un trabajo, 401 vacío. El token de las métricas no sirve para avisar por un trabajo.
@@ -1238,9 +1245,15 @@ cada check y el estado del aviso de base. No cubre la falta de hilos del sistema
 - Salen de memoria, sin tocar la base. Mismo límite por IP.
 - Por trabajo: estado, último éxito y plazo. Por check: estado. Generales: base accesible, avisos sin entregar y última pasada buena de cada tarea. La etiqueta es `vigia_job`, porque
   `job` la usa Prometheus.
+- **Tres estados: 1 bien, 0 caído, -1 no se sabe.** Es -1 antes de la primera pasada, sin lectura de la base, tras un fallo interno, con una recuperación sin guardar, con fallos que aún
+  no llegan al umbral y si la tarea calla más de lo que le deja el latido. Ante la duda, nunca 1. Un trabajo caído que solo se lee a medias sigue en 0.
+- La última pasada buena se da en segundos transcurridos y no como fecha: así un salto del reloj no la cambia. Es `+Inf` si no ha habido ninguna.
+- **Una lectura a la vez.** La segunda recibe 503. Así unas métricas colgadas ocupan un hilo de la API y quedan tres para los avisos.
+- **Un trabajo en plazo sin ninguna copia desde que se vigila es -1:** nuevo, repuesto en el YAML o con la base rehecha. El espejo no lo da por resuelto hasta que llegue una.
+- **Mal configuradas, se apagan y Vigía sigue vigilando:** el mismo hash que un trabajo, un hash mal escrito o métricas sin API. El log lo dice con un `ERROR` que no enseña el valor.
 - Los nombres de los trabajos los ve quien tenga el token y, después, quien entre en Prometheus.
 
-### Espejo de Alertmanager (paso 4, sin empezar)
+### Espejo de Alertmanager (paso 4)
 
 Cada minuto, en su propio hilo, se envía el estado actual de cada check y trabajo, desde memoria. Sin migración y sin apuntar qué se ha confirmado. Apagado si no se configura.
 
@@ -1248,6 +1261,9 @@ Cada minuto, en su propio hilo, se envía el estado actual de cada check y traba
 |---|---|---|
 | Caído | ahora | ahora + 30 días |
 | Bien, o retirado del YAML | ahora - 5 min | ahora - 5 min |
+| No se sabe (el -1 de las métricas) | No se envía nada | |
+
+Por eso una caída ya enviada sigue abierta mientras Vigía no sepa más. El estado se mira justo antes de cada envío, y las caídas van primero.
 
 Comprobado en el código de la v0.35.1:
 
@@ -1263,11 +1279,13 @@ Comprobado en el código de la v0.35.1:
 | Al reiniciar olvida las alertas, pero guarda en disco lo ya notificado | `provider/mem`, `nflog` |
 
 - **Retirados del YAML:** como no se puede acortar el `endsAt`, se envían como resueltos. Sus nombres salen de las filas que `check_state` y `job_state` conservan: no hace falta guardar nada.
-  Solo quedaría una alerta abierta, 30 días como mucho, si se rehace la base.
+  Solo quedaría una alerta abierta, 30 días como mucho, si se rehace la base o si se quita del YAML algo cuya caída nunca se pudo guardar.
 - **Etiquetas fijas:** `alertname` (`VigiaCheck` o `VigiaJob`), `vigia_name` y `source="vigia"`. El motivo no va en una etiqueta: cambiaría la identidad.
 - **Un envío por alerta**, para que una que Alertmanager rechace no afecte a las demás. Si no responde, se deja el resto para el minuto siguiente.
 - Los avisos sueltos (informe, retirados, contradicciones, base, API, fallo interno) no van al espejo: no tienen recuperación o no son un check ni un trabajo.
 - HTTPS, o HTTP solo en loopback. CA propia y usuario y clave opcionales: sin clave, cualquiera en la red puede silenciar.
+- **Mal configurado, se apaga y Vigía sigue vigilando**, con un `ERROR` en el log. Descartado no arrancar: bastaría con que se borrase el archivo de la CA para que el siguiente reinicio
+  dejara todo sin vigilar. El latido sí impide arrancar, como se decidió en el paso 2.
 - **Avisos dobles:** la guía explicará un receptor sin destino para `source="vigia"`, o uno que vaya a otro canal. Si va al mismo chat, cada aviso llega dos veces.
 
 ### Lo que no se puede probar aquí
@@ -1278,7 +1296,7 @@ Comprobado en el código de la v0.35.1:
 | El latido contra un servicio real: que avise al parar Vigía y al apagar el host | 2 |
 | La opción de memoria con el Java del LXC. Apuntar `java -version` y tenerlo al día: los topes que evitan que otro agote la memoria son suyos | 3 |
 | Prometheus leyendo `/metrics` con su token y la CA | 4 |
-| Alertmanager de verdad: caída, recuperación y reinicio a mitad. Aquí se prueba con uno simulado | 5 |
+| Alertmanager de verdad: caída, recuperación y reinicio a mitad. Aquí se prueba con uno simulado, que junta las alertas como la v0.35.1 pero no notifica | 5 |
 
 ### Encender el latido (lo hace Luis)
 
@@ -1291,6 +1309,156 @@ Comprobado en el código de la v0.35.1:
 Con la base caída llegan dos avisos: el de Telegram y, más tarde, el externo.
 
 **Para apagarlo:** quitar la línea, reiniciar y pausar el check en el servicio.
+
+### Encender las métricas (lo hace Luis)
+
+Necesita la API abierta (pasos A y B de "Conectar los trabajos"). Como root:
+
+1. **Token, en el equipo de Prometheus.** La segunda orden enseña el hash:
+
+   ```bash
+   (umask 077; openssl rand -hex 32 | tr -d '\n' > /etc/prometheus/vigia.token)
+   sha256sum < /etc/prometheus/vigia.token
+   chown prometheus: /etc/prometheus/vigia.token
+   ```
+2. **Copiar `api.crt`** del LXC a `/etc/prometheus/vigia.crt`. No es secreto.
+3. **En Vigía**, guardar una copia de `/etc/vigia/env`, añadir `VIGIA_METRICS_TOKEN_SHA256=<el hash>` y reiniciar. Va el hash, nunca el token: Vigía no los distingue, y con el token daría 401.
+4. **Comprobarlo** desde el equipo de Prometheus. Tiene que dar 200; sin la cabecera, 401:
+
+   ```bash
+   (umask 077; printf 'Authorization: Bearer %s\n' "$(cat /etc/prometheus/vigia.token)" > /root/vigia-metricas.header)
+   curl -q -s -w '%{http_code}\n' --cacert /etc/prometheus/vigia.crt --capath /dev/null \
+     -H @/root/vigia-metricas.header https://IP_DE_VIGIA:8443/metrics
+   rm /root/vigia-metricas.header
+   ```
+5. **En `prometheus.yml`:**
+
+   ```yaml
+   rule_files: [vigia.rules.yml]
+   scrape_configs:
+     - job_name: vigia
+       scheme: https
+       scrape_interval: 60s
+       authorization: {credentials_file: /etc/prometheus/vigia.token}
+       tls_config: {ca_file: /etc/prometheus/vigia.crt}
+       static_configs: [{targets: ["IP_DE_VIGIA:8443"]}]
+   ```
+
+   Con 60 s basta: Vigía mira los trabajos una vez por minuto. Leer cada 2 s o menos gastaría las 30 peticiones por minuto de esa IP, y si desde ella también avisa un trabajo, su aviso
+   se rechazaría.
+
+Al renovar el certificado de la API, hay que copiarlo también aquí, con el mismo método de añadir el nuevo al viejo.
+
+**Para apagarlas:** quitar la línea y reiniciar. `/metrics` vuelve a dar 404. **Si se filtra el token:** crear otro. Solo deja ver nombres y estados.
+
+### No confiar solo en el espejo
+
+El espejo puede fallar sin que nadie lo note: su fallo solo sale en el log. Por eso Telegram sigue avisando, y estas reglas de Prometheus miran a Vigía por otro camino. `vigia.rules.yml`:
+
+```yaml
+groups:
+  - name: vigia
+    rules:
+      - alert: VigiaNoResponde
+        expr: up{job="vigia"} == 0 or absent(up{job="vigia"})
+        for: 5m
+      - alert: VigiaNoSabe
+        expr: vigia_check_state == -1 or (vigia_job_state == -1 unless on(vigia_job) vigia_job_deadline_timestamp_seconds) or vigia_database_state < 1
+        for: 30m
+      - alert: VigiaTareaParada
+        expr: vigia_task_seconds_since_good_pass > 600
+        for: 5m
+      - alert: VigiaNoEntrega
+        expr: vigia_tasks_with_undelivered_alerts > 0
+        for: 30m
+      - alert: VigiaSigueCaido
+        expr: vigia_check_state == 0 or vigia_job_state == 0
+        for: 1h
+```
+
+- `VigiaNoSabe` no salta por un trabajo nuevo que aún no ha hecho su primera copia: se distingue porque tiene plazo.
+- Comprobar los archivos con `promtool check config` y `promtool check rules`. Aquí no se han podido pasar: no hay Prometheus en el equipo de desarrollo.
+- Estas alertas no llevan `source="vigia"`, así que siguen la ruta general de Alertmanager y sí notifican. `VigiaSigueCaido` es un recordatorio: si molesta, se quita.
+- **También dependen de Alertmanager.** Si cae él, quedan Telegram, que avisa de las caídas, y el latido, que avisa si Vigía deja de vigilar. Ninguno de los dos se apaga por tener espejo.
+
+### Encender el espejo (lo hace Luis)
+
+1. **Proteger Alertmanager.** Sin clave, cualquiera en la red puede silenciar. En su `--web.config.file`, TLS y usuario con la clave en bcrypt. Prometheus necesitará la misma clave en
+   `alertmanager_config`:
+
+   ```yaml
+   tls_server_config: {cert_file: alertmanager.crt, key_file: alertmanager.key}
+   basic_auth_users: {vigia: "<hash bcrypt>"}
+   ```
+2. **Ruta y agrupación, antes de encender nada en Vigía.** En `alertmanager.yml`, como primera ruta:
+
+   ```yaml
+   route:
+     receiver: general
+     routes:
+       - matchers: ['source="vigia"']
+         receiver: vigia-solo-ver
+         group_by: [alertname, vigia_name]
+         repeat_interval: 24h
+   receivers:
+     - name: general          # el que ya haya, con su destino
+     - name: vigia-solo-ver   # sin destino: se ve en la web y no notifica
+   ```
+
+   **`group_by` tiene que ser justo ese.** Cada minuto se envía como resuelto todo lo que está bien. Si compartiera grupo con algo caído, saldrían avisos de recuperación de cosas que nunca
+   cayeron. Comprobar con `amtool check-config` y `amtool config routes test source=vigia`: tiene que decir `vigia-solo-ver`.
+3. **En Vigía**, copiar la CA de Alertmanager a `/etc/vigia/alertmanager-ca.crt` (permisos 644), guardar una copia de `/etc/vigia/env`, añadir las líneas `VIGIA_ALERTMANAGER_*` de
+   `deploy/env.example` y reiniciar. El log tiene que decir "espejo de Alertmanager al día". Después solo escribe cuando algo cambia.
+
+**Para apagarlo:** quitar sus líneas y reiniciar. Lo que estuviera caído queda abierto en Alertmanager hasta 30 días: si molesta, silenciarlo
+o reiniciar Alertmanager.
+
+**Avisos dobles.** Telegram directo avisa siempre. Hay dos formas de que no llegue todo dos veces:
+
+| Receptor de `source="vigia"` | Qué llega |
+|---|---|
+| Sin destino, como arriba. **Recomendado** | Telegram de Vigía. Alertmanager solo enseña el estado |
+| Otro canal, por ejemplo correo | Telegram de Vigía y, aparte, el correo como segunda vía |
+| El mismo chat de Telegram | Cada caída y cada recuperación, dos veces. Evitarlo |
+
+Un silencio en Alertmanager no calla el Telegram de Vigía.
+
+### Pruebas a mano, en orden
+
+Cada una, solo si la anterior ha salido bien. Después de cada cambio, `systemctl is-active vigia` y el log sin `ERROR`.
+
+| # | Qué | Tiene que pasar |
+|---|---|---|
+| 1 | Jar nuevo sin configurar nada nuevo. Parar y arrancar un servicio de prueba | Un 🔴 y un 🟢 por Telegram, como siempre |
+| 2 | Encender el latido y parar Vigía 15 min | Avisa el servicio externo |
+| 3 | Encender las métricas. `curl` con su token, sin él y con el de un trabajo | 200, 401 y 401 |
+| 4 | El token de métricas contra `/api/v1/checkins/ID` | 401 |
+| 5 | Prometheus: `up{job="vigia"}`, `vigia_check_state` y `vigia_job_state` | Todo a 1, salvo un trabajo sin su primera copia, que da -1 |
+| 6 | Encender el espejo con todo en pie | Alertmanager no enseña nada ni notifica |
+| 7 | Parar el servicio de prueba | 🔴 por Telegram y `VigiaCheck` activa al minuto |
+| 8 | Con él caído, reiniciar Vigía | La alerta sigue activa todo el rato. Ningún 🟢 |
+| 9 | Con él caído, reiniciar Alertmanager | La alerta vuelve en un minuto |
+| 10 | Arrancar el servicio | 🟢 y la alerta desaparece en un minuto |
+| 11 | Parar Alertmanager y repetir 7 y 10 | Telegram avisa igual. En el log de Vigía, "sin respuesta" |
+| 12 | Con un check caído, parar PostgreSQL 5 min | 🔴 de la base por Telegram. Nada se resuelve en Alertmanager |
+
+### Límites de las métricas y del espejo
+
+- El espejo va hasta un minuto por detrás, más si Alertmanager tarda: 5 s como mucho por envío, y a la primera falta de respuesta deja el resto para el minuto siguiente.
+- Si los relojes se separan más de 5 minutos, las recuperaciones no cierran la alerta. Si el de Vigía se atrasa más de 30 días, una caída llegaría ya resuelta.
+- Un "bien" que Alertmanager procese tarde, después de una caída nueva, la cerraría hasta el envío siguiente, un minuto como mucho.
+- Lo que no se sabe no se refresca: si Alertmanager se reinicia mientras la base está caída, olvida los trabajos caídos hasta que Vigía vuelva a leerlos.
+- Cuántos trabajos tienen avisos sin entregar no se ve: todos cuentan como una tarea.
+- Un trabajo repuesto, o con la base rehecha, da -1 hasta su próxima copia buena: con un cron mensual, hasta un mes. Si no llega, vence y pasa a 0 y a 🔴.
+- **Las métricas necesitan la API, y la API sí impide arrancar** si falta su certificado o su clave, aunque no haya trabajos. Es una decisión de la 2.1, pendiente de que Luis la revise.
+- Los avisos sueltos (informe, base, API, retirados) solo llegan por Telegram.
+- Vigía no vigila a Alertmanager ni a Prometheus.
+- Sin `VIGIA_TG_TOKEN` o `VIGIA_TG_CHAT`, los avisos van solo al log y el latido sigue: nada externo lo nota. Pendiente de decidir si eso debe parar el latido.
+
+### Para cerrar la 2.5 de verdad
+
+Queda hecha en el código. Faltan las pruebas a mano, y que Luis decida si Alertmanager será el único enrutador y revise las decisiones de esta sección. Propuesta para `CLAUDE.md`, que cambia Luis:
+la fila de la 2.5 dice "Outbox hacia Alertmanager" y "La alerta llega aunque Alertmanager haya caído". Lo hecho es avisar por Telegram directo y copiar el estado en Alertmanager.
 
 ## Después: v3, la app
 
